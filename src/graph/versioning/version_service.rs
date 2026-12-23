@@ -4,9 +4,11 @@ use std::sync::Arc;
 
 use pgvector::Vector;
 use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
 
+use super::version_constants::MAX_HISTORY_VERSIONS;
 use super::version_gateway;
-use super::version_model::{NodeEdit, Target};
+use super::version_model::{History, NodeEdit, Target};
 use crate::common::errors::Error;
 use crate::graph::node_gateway::{self, NewChunk};
 use crate::graph::node_model::Node;
@@ -108,6 +110,30 @@ impl VersionService {
         is_cancelled: impl Fn() -> bool + Send,
     ) -> Result<Node, Error> {
         self.commit(target, Change::Restore, is_cancelled).await
+    }
+
+    /// The versions of a node, deleted or not, with the body of `revision` when named.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NodeNotFound`], [`Error::RevisionNotFound`] or
+    /// [`Error::Database`].
+    pub async fn history(&self, id: Uuid, revision: Option<i32>) -> Result<History, Error> {
+        let versions = version_gateway::list_versions(&self.pool, id, MAX_HISTORY_VERSIONS).await?;
+        let current_revision = versions.first().ok_or(Error::NodeNotFound)?.revision;
+        let version = match revision {
+            Some(revision) => Some(
+                version_gateway::find_version(&self.pool, id, revision)
+                    .await?
+                    .ok_or(Error::RevisionNotFound)?,
+            ),
+            None => None,
+        };
+        Ok(History {
+            current_revision,
+            versions,
+            version,
+        })
     }
 
     /// The node, provided it can be rewritten; refuses early, before any embedding.

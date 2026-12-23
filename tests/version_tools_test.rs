@@ -1,4 +1,4 @@
-//! The tools that change nodes and read their history, driven through an MCP client.
+//! The tools that change and list nodes, driven through an MCP client.
 
 // A failed expectation is how a test fails.
 #![allow(clippy::unwrap_used)]
@@ -7,6 +7,7 @@ mod support;
 
 use std::time::Duration;
 
+use noera::graph::node_constants::MAX_LIST_LIMIT;
 use noera::graph::versioning::version_constants::MAX_HISTORY_VERSIONS;
 use rmcp::model::{CallToolRequest, CallToolRequestParams, CallToolResult, ClientRequest};
 use rmcp::object;
@@ -219,6 +220,41 @@ async fn history_is_cut_at_the_version_limit(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn list_filters_by_state_and_type_and_pages(pool: PgPool) {
+    let client = connect(pool).await;
+    let first = create(&client, "First", "").await;
+    let second = create(&client, "Second", "").await;
+    let third = create(&client, "Third", "").await;
+    output(
+        call(
+            &client,
+            "delete_node",
+            json!({ "id": second, "expected_revision": 1 }),
+        )
+        .await,
+    );
+    let edit = json!({ "id": first, "expected_revision": 1, "body": "changed" });
+    output(call(&client, "update_node", edit).await);
+
+    for (arguments, expected) in [
+        (json!({}), vec![&first, &third]),
+        (json!({ "type": "note", "limit": 1 }), vec![&first]),
+        (json!({ "limit": 1, "offset": 1 }), vec![&third]),
+        (json!({ "offset": 2 }), vec![]),
+        (json!({ "deleted": true }), vec![&second]),
+    ] {
+        let listed = output(call(&client, "list_nodes", arguments.clone()).await);
+        let ids: Vec<&Value> = listed["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| &node["id"])
+            .collect();
+        assert_eq!(ids, expected, "{arguments}");
+    }
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn broken_inputs_are_reported_as_tool_errors(pool: PgPool) {
     let client = connect(pool).await;
     let id = create(&client, "Cake", "").await;
@@ -239,6 +275,9 @@ async fn broken_inputs_are_reported_as_tool_errors(pool: PgPool) {
             json!({ "id": "not-a-uuid", "expected_revision": 1 }),
         ),
         ("get_history", json!({ "id": unknown })),
+        ("list_nodes", json!({ "limit": 0 })),
+        ("list_nodes", json!({ "limit": MAX_LIST_LIMIT + 1 })),
+        ("list_nodes", json!({ "type": "recipe" })),
     ] {
         let result = call(&client, tool, arguments.clone()).await;
 

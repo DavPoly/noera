@@ -7,3 +7,7 @@ pub const MAX_TITLE_CHARS: usize = 200;
 pub const MAX_BODY_CHARS: usize = 2000;
 /// Node type used when none is given.
 pub const DEFAULT_NODE_TYPE: &str = "note";
+/// Number of nodes listed when none is asked for.
+pub const DEFAULT_LIST_LIMIT: u32 = 20;
+/// Largest number of nodes listed at once.
+pub const MAX_LIST_LIMIT: u32 = 100;

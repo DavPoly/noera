@@ -63,6 +63,9 @@ pub enum ValidationError {
         /// Name of the input.
         field: &'static str,
     },
+    /// A change that names no new value.
+    #[error("nothing to change; give `title`, `body` or both")]
+    NothingToChange,
     /// A number is outside its range.
     #[error("{field} must be between {min} and {max}")]
     OutOfRange {
@@ -91,8 +94,26 @@ pub enum Error {
     #[error("the request was cancelled; nothing was saved")]
     Cancelled,
     /// No node has the given id.
-    #[error("no node has this id; use `search` to find the right one")]
+    #[error("no node has this id; use `search` or `list_nodes` to find the right one")]
     NodeNotFound,
+    /// The node changed since the caller read it.
+    #[error(
+        "the node is at revision {current}, not the expected one; nothing was saved; read it \
+         with `get_node`, then try again with that revision"
+    )]
+    RevisionConflict {
+        /// Revision the node is at now.
+        current: i32,
+    },
+    /// The change is not possible while the node is deleted.
+    #[error("the node is deleted; call `restore_node` before changing it")]
+    NodeDeleted,
+    /// Only a deleted node can be restored.
+    #[error("the node is not deleted, so there is nothing to restore")]
+    NodeNotDeleted,
+    /// The node never had the requested revision.
+    #[error("the node has no such earlier revision; use `get_history` to list them")]
+    RevisionNotFound,
     /// The database rejected a request or could not be reached.
     #[error(
         "database error ({}); check that Postgres is running and `noera setup` has been run",

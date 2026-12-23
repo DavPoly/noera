@@ -28,6 +28,19 @@ pub struct Node {
     pub deleted_at: Option<DateTime<Utc>>,
 }
 
+/// Checks that a title is not blank, not too long and can be stored.
+pub(super) fn check_title(title: &str) -> Result<(), ValidationError> {
+    if title.trim().is_empty() {
+        return Err(ValidationError::Blank { field: "title" });
+    }
+    check_text("title", title, MAX_TITLE_CHARS)
+}
+
+/// Checks that a body is not too long and can be stored.
+pub(super) fn check_body(body: &str) -> Result<(), ValidationError> {
+    check_text("body", body, MAX_BODY_CHARS)
+}
+
 /// A node that passed validation and is ready to be saved.
 #[derive(Debug, Clone)]
 pub struct NewNode {
@@ -45,11 +58,8 @@ impl NewNode {
     /// [`MAX_TITLE_CHARS`], the body is longer than [`MAX_BODY_CHARS`], or either holds
     /// a NUL character.
     pub fn new(node_type: String, title: String, body: String) -> Result<Self, ValidationError> {
-        if title.trim().is_empty() {
-            return Err(ValidationError::Blank { field: "title" });
-        }
-        check_text("title", &title, MAX_TITLE_CHARS)?;
-        check_text("body", &body, MAX_BODY_CHARS)?;
+        check_title(&title)?;
+        check_body(&body)?;
         check_text("type", &node_type, MAX_TITLE_CHARS)?;
         Ok(Self {
             node_type,

@@ -1,5 +1,6 @@
 //! Shapes of changes to nodes.
 
+use sqlx::types::chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::common::errors::ValidationError;
@@ -42,6 +43,45 @@ impl NodeEdit {
     pub fn apply(self, title: String, body: String) -> (String, String) {
         (self.title.unwrap_or(title), self.body.unwrap_or(body))
     }
+}
+
+/// One version of a node, without its body.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct VersionSummary {
+    /// Version number.
+    pub revision: i32,
+    /// Title at that revision.
+    pub title: String,
+    /// When that revision was made.
+    pub updated_at: DateTime<Utc>,
+    /// Whether the node was deleted at that revision.
+    pub deleted: bool,
+}
+
+/// One version of a node with its body.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Version {
+    /// Version number.
+    pub revision: i32,
+    /// Title at that revision.
+    pub title: String,
+    /// Full text at that revision.
+    pub body: String,
+    /// When that revision was made.
+    pub updated_at: DateTime<Utc>,
+    /// Whether the node was deleted at that revision.
+    pub deleted: bool,
+}
+
+/// What a node was over time.
+#[derive(Debug, Clone)]
+pub struct History {
+    /// Revision the node is at now.
+    pub current_revision: i32,
+    /// The newest versions, the current one first.
+    pub versions: Vec<VersionSummary>,
+    /// The one version asked for in full.
+    pub version: Option<Version>,
 }
 
 #[cfg(test)]

@@ -64,8 +64,10 @@ async fn every_tool_publishes_a_description_and_schemas(pool: PgPool) {
         names,
         [
             "create_node",
+            "delete_node",
             "get_history",
             "get_node",
+            "restore_node",
             "revert_node",
             "search",
             "update_node"
@@ -81,7 +83,7 @@ async fn every_tool_publishes_a_description_and_schemas(pool: PgPool) {
         .map(|tool| tool.name.as_ref())
         .collect();
     destructive.sort_unstable();
-    assert_eq!(destructive, ["revert_node", "update_node"]);
+    assert_eq!(destructive, ["delete_node", "revert_node", "update_node"]);
     assert!(
         tools
             .iter()

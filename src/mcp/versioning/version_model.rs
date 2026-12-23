@@ -22,6 +22,16 @@ pub struct UpdateNodeInput {
     pub body: Option<String>,
 }
 
+/// Input of `delete_node` and `restore_node`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeStateInput {
+    /// Identifier of the node, a UUID.
+    pub id: String,
+    /// Revision the node is at now.
+    pub expected_revision: i32,
+}
+
 /// Input of `revert_node`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

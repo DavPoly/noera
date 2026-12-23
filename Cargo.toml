@@ -16,6 +16,7 @@ fastembed = { version = "8.1", default-features = false, features = [
 ] }
 hf-hub = { version = "0.5", default-features = false }
 pgvector = { version = "0.4", features = ["sqlx"] }
+rmcp = { version = "3.17", features = ["server", "macros", "transport-io", "schemars"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 sqlx = { version = "0.9", default-features = false, features = [
@@ -29,6 +30,8 @@ sqlx = { version = "0.9", default-features = false, features = [
 thiserror = "2"
 tokenizers = { version = "1", default-features = false, features = ["convert", "regex"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio-util = "0.7"
+tracing = "0.1"
 uuid = "1"
 
 [lints.rust]

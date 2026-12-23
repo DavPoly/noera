@@ -11,6 +11,17 @@ use super::node_model::{NewNode, Node};
 use crate::common::errors::Error;
 use crate::retrieval::embedding::embedder::{Embedder, run_blocking};
 
+/// Vector of a whole node, which is its one passage.
+pub(super) async fn embed_document(
+    embedder: &Arc<dyn Embedder>,
+    title: String,
+    body: String,
+) -> Result<Vector, Error> {
+    let embedding =
+        run_blocking(embedder, move |model| model.embed_document(&title, &body)).await?;
+    Ok(Vector::from(embedding))
+}
+
 /// Operations on nodes.
 #[derive(Clone)]
 pub struct NodeService {
@@ -46,10 +57,7 @@ impl NodeService {
             });
         }
         let (title, body) = (node.title().to_owned(), node.body().to_owned());
-        let embedding = run_blocking(&self.embedder, move |model| {
-            model.embed_document(&title, &body)
-        })
-        .await?;
+        let embedding = embed_document(&self.embedder, title, body).await?;
 
         let mut transaction = self.pool.begin().await?;
         let saved = node_gateway::insert_node(&mut transaction, &node).await?;
@@ -57,7 +65,7 @@ impl NodeService {
             node_id: saved.id,
             ordinal: 0,
             content: node.body(),
-            embedding: Vector::from(embedding),
+            embedding,
             model: self.embedder.model_name(),
         };
         node_gateway::insert_chunk(&mut transaction, chunk).await?;

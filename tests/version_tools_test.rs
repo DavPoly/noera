@@ -1,4 +1,4 @@
-//! `update_node`, driven through an MCP client.
+//! The tools that change nodes and read their history, driven through an MCP client.
 
 // A failed expectation is how a test fails.
 #![allow(clippy::unwrap_used)]
@@ -7,6 +7,7 @@ mod support;
 
 use std::time::Duration;
 
+use noera::graph::versioning::version_constants::MAX_HISTORY_VERSIONS;
 use rmcp::model::{CallToolRequest, CallToolRequestParams, CallToolResult, ClientRequest};
 use rmcp::object;
 use rmcp::service::PeerRequestOptions;
@@ -52,18 +53,97 @@ async fn stale_revision_is_refused_and_changes_nothing(pool: PgPool) {
     let client = connect(pool.clone()).await;
     let id = create(&client, "Boiler", "private-content").await;
     let before = read(&client, &id).await;
-    let edit = json!({ "id": id, "expected_revision": 2, "title": "New" });
 
-    let message = error_text(&call(&client, "update_node", edit).await);
+    for (tool, arguments) in [
+        (
+            "update_node",
+            json!({ "id": id, "expected_revision": 2, "title": "New" }),
+        ),
+        (
+            "revert_node",
+            json!({ "id": id, "expected_revision": 2, "revision": 1 }),
+        ),
+    ] {
+        let message = error_text(&call(&client, tool, arguments).await);
 
-    assert!(message.contains("revision 1"), "{message}");
-    assert!(!message.contains("private-content"), "{message}");
+        assert!(message.contains("revision 1"), "{tool}: {message}");
+        assert!(!message.contains("private-content"), "{message}");
+    }
     assert_eq!(read(&client, &id).await, before);
     let versions: i64 = sqlx::query_scalar("SELECT count(*) FROM node_versions")
         .fetch_one(&pool)
         .await
         .unwrap();
     assert_eq!(versions, 0);
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn revert_brings_back_earlier_text_for_search(pool: PgPool) {
+    let client = connect(pool).await;
+    let id = create(&client, "Cake", "Lemon").await;
+    let edit = json!({ "id": id, "expected_revision": 1, "title": "Pie", "body": "Apple" });
+    output(call(&client, "update_node", edit).await);
+
+    let revert = json!({ "id": id, "expected_revision": 2, "revision": 1 });
+    let reverted = output(call(&client, "revert_node", revert).await);
+
+    assert_eq!(
+        (&reverted["title"], &reverted["revision"]),
+        (&"Cake".into(), &3.into())
+    );
+    let found = output(call(&client, "search", json!({ "query": "lemon" })).await);
+    assert_eq!(found["results"][0]["passage"], "Lemon");
+    for revision in [3, 9] {
+        let revert = json!({ "id": id, "expected_revision": 3, "revision": revision });
+        let message = error_text(&call(&client, "revert_node", revert).await);
+        assert!(message.contains("get_history"), "{message}");
+    }
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn history_lists_newest_first_and_reads_one_version(pool: PgPool) {
+    let client = connect(pool).await;
+    let id = create(&client, "Cake", "Lemon").await;
+    let edit = json!({ "id": id, "expected_revision": 1, "title": "Pie" });
+    output(call(&client, "update_node", edit).await);
+    let history = output(call(&client, "get_history", json!({ "id": id })).await);
+    let first = output(call(&client, "get_history", json!({ "id": id, "revision": 1 })).await);
+
+    assert_eq!(history["current_revision"], 2);
+    assert_eq!(history["version"], Value::Null);
+    let rows: Vec<_> = history["versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| json!([row["revision"], row["title"], row["deleted"]]))
+        .collect();
+    assert_eq!(rows, [json!([2, "Pie", false]), json!([1, "Cake", false])]);
+    assert_eq!(
+        (&first["version"]["title"], &first["version"]["body"]),
+        (&"Cake".into(), &"Lemon".into())
+    );
+    let missing = call(&client, "get_history", json!({ "id": id, "revision": 3 })).await;
+    assert!(error_text(&missing).contains("revision"));
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn history_is_cut_at_the_version_limit(pool: PgPool) {
+    let client = connect(pool).await;
+    let id = create(&client, "Cake", "Lemon").await;
+    for revision in 1..=MAX_HISTORY_VERSIONS {
+        let edit = json!({ "id": id, "expected_revision": revision, "title": "Cake" });
+        output(call(&client, "update_node", edit).await);
+    }
+
+    let history = output(call(&client, "get_history", json!({ "id": id })).await);
+
+    let versions = history["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), MAX_HISTORY_VERSIONS as usize);
+    let oldest = &versions[versions.len() - 1];
+    assert_eq!(
+        (&versions[0]["revision"], &oldest["revision"]),
+        (&(MAX_HISTORY_VERSIONS + 1).into(), &2.into())
+    );
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
@@ -82,6 +162,7 @@ async fn broken_inputs_are_reported_as_tool_errors(pool: PgPool) {
             "update_node",
             json!({ "id": unknown, "expected_revision": 1, "title": "a" }),
         ),
+        ("get_history", json!({ "id": unknown })),
     ] {
         let result = call(&client, tool, arguments.clone()).await;
 

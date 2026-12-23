@@ -3,5 +3,6 @@
 pub mod constants;
 pub mod errors;
 pub mod startup;
+pub mod validation;
 
 pub use startup::{config, database};

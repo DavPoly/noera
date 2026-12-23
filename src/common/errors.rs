@@ -21,6 +21,41 @@ pub enum ConfigError {
     },
 }
 
+/// Input that breaks a documented limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ValidationError {
+    /// A required text is empty or only white space.
+    #[error("{field} must not be blank")]
+    Blank {
+        /// Name of the input.
+        field: &'static str,
+    },
+    /// A text is longer than allowed.
+    #[error("{field} must be at most {max} characters")]
+    TooLong {
+        /// Name of the input.
+        field: &'static str,
+        /// Largest allowed number of characters.
+        max: usize,
+    },
+    /// A text holds a NUL character, which Postgres cannot store.
+    #[error("{field} must not contain the NUL character")]
+    NulCharacter {
+        /// Name of the input.
+        field: &'static str,
+    },
+    /// A number is outside its range.
+    #[error("{field} must be between {min} and {max}")]
+    OutOfRange {
+        /// Name of the input.
+        field: &'static str,
+        /// Smallest allowed value.
+        min: u32,
+        /// Largest allowed value.
+        max: u32,
+    },
+}
+
 /// Describes a database failure without any query text, stored content or URL.
 #[must_use]
 pub fn describe_database_error(error: &sqlx::Error) -> String {

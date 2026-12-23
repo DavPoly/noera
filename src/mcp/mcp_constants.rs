@@ -27,8 +27,8 @@ Example: {\"title\": \"Boiler service\", \"body\": \"The boiler was serviced in 
 
 /// Description of `get_node`.
 pub const GET_NODE_DESCRIPTION: &str = "Read one whole node by its `id`, as returned by \
-`create_node` or as `node_id` by `search`. Use it to see the full body behind a search \
-result. Returns `id`, `type`, `title`, `body`, `revision`, `created_at`, `updated_at` and \
+`create_node` or `list_nodes`, or as `node_id` by `search`. Use it to see the full body behind \
+a search result. Returns `id`, `type`, `title`, `body`, `revision`, `created_at`, `updated_at` and \
 `deleted_at` (null unless the node was deleted); times are RFC 3339 in UTC. Changes nothing. \
 Fails when no node has the id or the database is unreachable. \
 Example: {\"id\": \"3f2b8c1e-5d4a-4b7e-9c1f-0a2b3c4d5e6f\"}";

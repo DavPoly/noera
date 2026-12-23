@@ -29,10 +29,10 @@ fn default_node_type() -> String {
     DEFAULT_NODE_TYPE.to_owned()
 }
 
-/// Output of `create_node`.
+/// Output of `create_node` and of every tool that changes a node.
 #[derive(Debug, Serialize, JsonSchema)]
-pub struct CreatedNodeOutput {
-    /// Identifier of the new node.
+pub struct SavedNodeOutput {
+    /// Identifier of the node.
     pub id: String,
     /// Kind of node.
     #[serde(rename = "type")]
@@ -43,7 +43,7 @@ pub struct CreatedNodeOutput {
     pub revision: i32,
 }
 
-impl From<Node> for CreatedNodeOutput {
+impl From<Node> for SavedNodeOutput {
     fn from(node: Node) -> Self {
         Self {
             id: node.id.to_string(),

@@ -14,11 +14,12 @@ use super::mcp_constants::{
     SERVER_NAME,
 };
 use super::tool_model::{
-    CreateNodeInput, CreatedNodeOutput, GetNodeInput, NodeOutput, SearchInput, SearchOutput,
+    CreateNodeInput, GetNodeInput, NodeOutput, SavedNodeOutput, SearchInput, SearchOutput,
 };
 use crate::common::errors::{EmbeddingError, Error};
 use crate::graph::node_model::NewNode;
 use crate::graph::node_service::NodeService;
+use crate::graph::versioning::version_service::VersionService;
 use crate::retrieval::embedding::embedder::Embedder;
 use crate::retrieval::search::search_model::SearchRequest;
 use crate::retrieval::search::search_service::SearchService;
@@ -27,6 +28,7 @@ use crate::retrieval::search::search_service::SearchService;
 #[derive(Clone)]
 pub struct ToolServer {
     nodes: NodeService,
+    pub(super) versions: VersionService,
     search: SearchService,
 }
 
@@ -37,6 +39,7 @@ impl ToolServer {
     pub fn new(pool: PgPool, embedder: Arc<dyn Embedder>) -> Self {
         Self {
             nodes: NodeService::new(pool.clone(), Arc::clone(&embedder)),
+            versions: VersionService::new(pool.clone(), Arc::clone(&embedder)),
             search: SearchService::new(pool, embedder),
         }
     }
@@ -49,7 +52,7 @@ impl ToolServer {
         &self,
         Parameters(input): Parameters<CreateNodeInput>,
         cancellation: CancellationToken,
-    ) -> Result<Json<CreatedNodeOutput>, String> {
+    ) -> Result<Json<SavedNodeOutput>, String> {
         let node = NewNode::new(input.node_type, input.title, input.body)
             .map_err(|error| report("create_node", &error.into()))?;
         let saved = self
@@ -69,9 +72,7 @@ impl ToolServer {
         &self,
         Parameters(input): Parameters<GetNodeInput>,
     ) -> Result<Json<NodeOutput>, String> {
-        // An id that is not a UUID cannot belong to any node.
-        let id =
-            Uuid::parse_str(&input.id).map_err(|_| report("get_node", &Error::NodeNotFound))?;
+        let id = parse_id("get_node", &input.id)?;
         let node = self
             .nodes
             .get(id)
@@ -102,8 +103,13 @@ impl ToolServer {
     }
 }
 
+/// The id of a node. Text that is not a UUID cannot belong to any node.
+pub(super) fn parse_id(tool: &'static str, id: &str) -> Result<Uuid, String> {
+    Uuid::parse_str(id).map_err(|_| report(tool, &Error::NodeNotFound))
+}
+
 /// Logs failures of the server itself and returns the message for the client.
-fn report(tool: &'static str, error: &Error) -> String {
+pub(super) fn report(tool: &'static str, error: &Error) -> String {
     let message = error.to_string();
     // The other variants are mistakes of the caller.
     if matches!(
@@ -115,7 +121,7 @@ fn report(tool: &'static str, error: &Error) -> String {
     message
 }
 
-#[tool_handler]
+#[tool_handler(router = (Self::tool_router() + Self::version_router()))]
 impl ServerHandler for ToolServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())

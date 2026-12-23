@@ -1,0 +1,54 @@
+//! The tools that change nodes.
+
+use rmcp::handler::server::wrapper::{Json, Parameters};
+use rmcp::{tool, tool_router};
+use tokio_util::sync::CancellationToken;
+
+use super::version_constants::UPDATE_NODE_DESCRIPTION;
+use super::version_model::UpdateNodeInput;
+use crate::common::errors::Error;
+use crate::graph::node_model::Node;
+use crate::graph::versioning::version_model::{NodeEdit, Target};
+use crate::mcp::tool_model::SavedNodeOutput;
+use crate::mcp::tool_server::{ToolServer, parse_id, report};
+
+// The tools spell out their return type: the output schema is read from it.
+
+/// Logs the outcome of a change by id and turns it into the tool's answer.
+fn changed(
+    tool: &'static str,
+    result: Result<Node, Error>,
+) -> Result<Json<SavedNodeOutput>, String> {
+    let node = result.map_err(|error| report(tool, &error))?;
+    tracing::info!(node_id = %node.id, revision = node.revision, tool, "node changed");
+    Ok(Json(node.into()))
+}
+
+fn target(tool: &'static str, id: &str, expected_revision: i32) -> Result<Target, String> {
+    Ok(Target {
+        id: parse_id(tool, id)?,
+        expected_revision,
+    })
+}
+
+#[tool_router(router = version_router, vis = "pub(in crate::mcp)")]
+impl ToolServer {
+    #[tool(
+        description = UPDATE_NODE_DESCRIPTION,
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false)
+    )]
+    async fn update_node(
+        &self,
+        Parameters(input): Parameters<UpdateNodeInput>,
+        cancellation: CancellationToken,
+    ) -> Result<Json<SavedNodeOutput>, String> {
+        let target = target("update_node", &input.id, input.expected_revision)?;
+        let edit = NodeEdit::new(input.title, input.body)
+            .map_err(|error| report("update_node", &error.into()))?;
+        let result = self
+            .versions
+            .update(target, edit, || cancellation.is_cancelled())
+            .await;
+        changed("update_node", result)
+    }
+}

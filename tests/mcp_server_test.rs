@@ -60,7 +60,18 @@ async fn every_tool_publishes_a_description_and_schemas(pool: PgPool) {
 
     let mut names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
     names.sort_unstable();
-    assert_eq!(names, ["create_node", "get_node", "search"]);
+    assert_eq!(names, ["create_node", "get_node", "search", "update_node"]);
+    let mut destructive: Vec<&str> = tools
+        .iter()
+        .filter(|tool| {
+            let hint = tool.annotations.as_ref().and_then(|a| a.destructive_hint);
+            tool.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(false)
+                && hint == Some(true)
+        })
+        .map(|tool| tool.name.as_ref())
+        .collect();
+    destructive.sort_unstable();
+    assert_eq!(destructive, ["update_node"]);
     assert!(
         tools
             .iter()

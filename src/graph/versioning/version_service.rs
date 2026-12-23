@@ -26,6 +26,13 @@ enum Change {
     Restore,
 }
 
+/// The state a node must be in for a change to apply to it.
+#[derive(Clone, Copy)]
+enum RequiredState {
+    Live,
+    Deleted,
+}
+
 /// Changes to existing nodes.
 ///
 /// Every change names the revision it was made from and keeps the version it replaces.
@@ -142,7 +149,7 @@ impl VersionService {
         let node = node_gateway::find_node(&self.pool, target.id)
             .await?
             .ok_or(Error::NodeNotFound)?;
-        check_state(&node, target.expected_revision, false)?;
+        check_state(&node, target.expected_revision, RequiredState::Live)?;
         Ok(node)
     }
 
@@ -173,8 +180,11 @@ impl VersionService {
         let current = version_gateway::lock_node(&mut transaction, target.id)
             .await?
             .ok_or(Error::NodeNotFound)?;
-        let needs_deleted = matches!(change, Change::Restore);
-        check_state(&current, target.expected_revision, needs_deleted).map_err(|error| {
+        let required = match change {
+            Change::Restore => RequiredState::Deleted,
+            Change::Rewrite { .. } | Change::Delete => RequiredState::Live,
+        };
+        check_state(&current, target.expected_revision, required).map_err(|error| {
             match (error, &change) {
                 (Error::NodeDeleted, Change::Delete) => Error::NodeAlreadyDeleted,
                 (error, _) => error,
@@ -223,15 +233,15 @@ impl VersionService {
     }
 }
 
-fn check_state(node: &Node, expected_revision: i32, needs_deleted: bool) -> Result<(), Error> {
+fn check_state(node: &Node, expected_revision: i32, required: RequiredState) -> Result<(), Error> {
     if node.revision != expected_revision {
         return Err(Error::RevisionConflict {
             current: node.revision,
         });
     }
-    match (node.deleted_at.is_some(), needs_deleted) {
-        (true, false) => Err(Error::NodeDeleted),
-        (false, true) => Err(Error::NodeNotDeleted),
+    match (node.deleted_at.is_some(), required) {
+        (true, RequiredState::Live) => Err(Error::NodeDeleted),
+        (false, RequiredState::Deleted) => Err(Error::NodeNotDeleted),
         _ => Ok(()),
     }
 }

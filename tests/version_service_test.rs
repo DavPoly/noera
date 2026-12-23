@@ -5,7 +5,7 @@
 
 mod support;
 
-use std::sync::Arc;
+use std::sync::{Arc, Barrier};
 
 use noera::common::database::MIGRATOR;
 use noera::common::errors::{EmbeddingError, Error};
@@ -30,6 +30,24 @@ impl Embedder for FailingEmbedder {
 
     fn embed_query(&self, _query: &str) -> Result<Vec<f32>, EmbeddingError> {
         self.embed_document("", "")
+    }
+}
+
+/// Holds every caller until all of them are embedding, so their changes collide.
+struct BarrierEmbedder(Barrier);
+
+impl Embedder for BarrierEmbedder {
+    fn model_name(&self) -> &'static str {
+        "barrier-test-model"
+    }
+
+    fn embed_document(&self, title: &str, body: &str) -> Result<Vec<f32>, EmbeddingError> {
+        self.0.wait();
+        WordEmbedder.embed_document(title, body)
+    }
+
+    fn embed_query(&self, query: &str) -> Result<Vec<f32>, EmbeddingError> {
+        WordEmbedder.embed_query(query)
     }
 }
 
@@ -90,6 +108,35 @@ async fn cancelled_changes_save_nothing(pool: PgPool) {
     assert!(matches!(updated, Err(Error::Cancelled)));
     assert!(matches!(deleted, Err(Error::Cancelled)));
     assert_eq!(stored(&pool).await, before);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn one_of_several_changes_from_the_same_revision_wins(pool: PgPool) {
+    const CHANGES: usize = 4;
+    let node = save(&pool).await;
+    let embedder = Arc::new(BarrierEmbedder(Barrier::new(CHANGES)));
+    let service = VersionService::new(pool.clone(), embedder);
+    let target = first_revision(&node);
+
+    let changes: Vec<_> = (0..CHANGES)
+        .map(|_| {
+            let service = service.clone();
+            tokio::spawn(async move { service.update(target, new_body(), || false).await })
+        })
+        .collect();
+    let mut saved = 0;
+    let mut refused = 0;
+    for change in changes {
+        match change.await.unwrap() {
+            Ok(_) => saved += 1,
+            Err(Error::RevisionConflict { current: 2 }) => refused += 1,
+            Err(_) => {}
+        }
+    }
+
+    assert_eq!((saved, refused), (1, CHANGES - 1));
+    let (revision, _, _, _, versions) = stored(&pool).await;
+    assert_eq!((revision, versions), (2, 1));
 }
 
 #[sqlx::test(migrations = false)]

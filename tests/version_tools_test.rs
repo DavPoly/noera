@@ -5,8 +5,11 @@
 
 mod support;
 
-use rmcp::model::CallToolResult;
+use std::time::Duration;
+
+use rmcp::model::{CallToolRequest, CallToolRequestParams, CallToolResult, ClientRequest};
 use rmcp::object;
+use rmcp::service::PeerRequestOptions;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use support::mcp_client::{Client, HeldEmbedder, call, connect, connect_with, output};
@@ -302,4 +305,59 @@ async fn change_that_lands_while_another_embeds_wins(pool: PgPool) {
         (&node["body"], &node["revision"]),
         (&"Quick".into(), &2.into())
     );
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn delete_that_lands_while_an_update_embeds_wins(pool: PgPool) {
+    let client = connect(pool.clone()).await;
+    let id = create(&client, "Cake", "Lemon").await;
+    let (embedder, has_started, release) = HeldEmbedder::new();
+    let slow = connect_with(pool, embedder).await;
+    let arguments = object!({ "id": id.clone(), "expected_revision": 1, "body": "Slow" });
+    let pending = tokio::spawn(async move { call(&slow, "update_node", arguments.into()).await });
+    tokio::task::spawn_blocking(move || has_started.recv().unwrap())
+        .await
+        .unwrap();
+
+    let delete = json!({ "id": id, "expected_revision": 1 });
+    output(call(&client, "delete_node", delete).await);
+    release.send(()).unwrap();
+
+    let message = error_text(&pending.await.unwrap());
+    assert!(message.contains("revision 2"), "{message}");
+    let node = read(&client, &id).await;
+    assert_eq!(
+        (&node["body"], &node["revision"]),
+        (&"Lemon".into(), &2.into())
+    );
+    assert_ne!(node["deleted_at"], Value::Null);
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn cancelled_update_is_not_stored(pool: PgPool) {
+    let client = connect(pool.clone()).await;
+    let id = create(&client, "Cake", "Lemon").await;
+    let before = read(&client, &id).await;
+    let (embedder, has_started, release) = HeldEmbedder::new();
+    let slow = connect_with(pool, embedder).await;
+    let arguments = object!({ "id": id.clone(), "expected_revision": 1, "body": "Apple" });
+    let request = ClientRequest::CallToolRequest(CallToolRequest::new(
+        CallToolRequestParams::new("update_node").with_arguments(arguments),
+    ));
+    let handle = slow
+        .send_cancellable_request(request, PeerRequestOptions::no_options())
+        .await
+        .unwrap();
+    tokio::task::spawn_blocking(move || has_started.recv().unwrap())
+        .await
+        .unwrap();
+
+    handle.cancel(None).await.unwrap();
+    // Messages are handled in order, so the answer shows the cancellation arrived.
+    slow.list_all_tools().await.unwrap();
+    release.send(()).unwrap();
+    // The cancelled request gets no answer, so wait for the handler to finish.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    assert_eq!(read(&client, &id).await, before);
 }

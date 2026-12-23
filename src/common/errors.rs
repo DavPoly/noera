@@ -96,6 +96,15 @@ pub enum Error {
     /// No node has the given id.
     #[error("no node has this id; use `search` to find the right one")]
     NodeNotFound,
+    /// The node changed since the caller read it.
+    #[error(
+        "the node is at revision {current}, not the expected one; nothing was saved; read it \
+         with `get_node`, then try again with that revision"
+    )]
+    RevisionConflict {
+        /// Revision the node is at now.
+        current: i32,
+    },
     /// The database rejected a request or could not be reached.
     #[error(
         "database error ({}); check that Postgres is running and `noera setup` has been run",

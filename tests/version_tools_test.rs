@@ -1,0 +1,302 @@
+//! The tools that change and list nodes, driven through an MCP client.
+
+// A failed expectation is how a test fails.
+#![allow(clippy::unwrap_used)]
+
+mod support;
+
+use rmcp::model::CallToolResult;
+use rmcp::object;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use support::mcp_client::{Client, HeldEmbedder, call, connect, connect_with, output};
+
+async fn create(client: &Client, title: &str, body: &str) -> Value {
+    let note = json!({ "title": title, "body": body });
+    output(call(client, "create_node", note).await)["id"].clone()
+}
+
+async fn found_ids(client: &Client, query: &str) -> Vec<Value> {
+    let found = output(call(client, "search", json!({ "query": query })).await);
+    let results = found["results"].as_array().unwrap();
+    results.iter().map(|hit| hit["node_id"].clone()).collect()
+}
+
+async fn read(client: &Client, id: &Value) -> Value {
+    output(call(client, "get_node", json!({ "id": id })).await)
+}
+
+fn error_text(result: &CallToolResult) -> String {
+    assert_eq!(result.is_error, Some(true));
+    result.content[0].as_text().unwrap().text.clone()
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn update_replaces_what_is_given_and_what_search_finds(pool: PgPool) {
+    let client = connect(pool).await;
+    let id = create(&client, "Boiler", "Serviced in March").await;
+    let edit = json!({ "id": id, "expected_revision": 1, "body": "Replaced by a heatpump" });
+
+    let updated = output(call(&client, "update_node", edit).await);
+
+    assert_eq!(updated["revision"], 2);
+    let node = read(&client, &id).await;
+    assert_eq!(
+        (&node["title"], &node["body"]),
+        (&"Boiler".into(), &"Replaced by a heatpump".into())
+    );
+    let found = output(call(&client, "search", json!({ "query": "heatpump" })).await);
+    assert_eq!(found["results"][0]["passage"], "Replaced by a heatpump");
+    assert_eq!(found["results"].as_array().unwrap().len(), 1);
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn stale_revision_is_refused_and_changes_nothing(pool: PgPool) {
+    let client = connect(pool.clone()).await;
+    let id = create(&client, "Boiler", "private-content").await;
+    let before = read(&client, &id).await;
+
+    for (tool, arguments) in [
+        (
+            "update_node",
+            json!({ "id": id, "expected_revision": 2, "title": "New" }),
+        ),
+        ("delete_node", json!({ "id": id, "expected_revision": 0 })),
+        ("restore_node", json!({ "id": id, "expected_revision": 2 })),
+        (
+            "revert_node",
+            json!({ "id": id, "expected_revision": 2, "revision": 1 }),
+        ),
+    ] {
+        let message = error_text(&call(&client, tool, arguments).await);
+
+        assert!(message.contains("revision 1"), "{tool}: {message}");
+        assert!(!message.contains("private-content"), "{message}");
+    }
+    assert_eq!(read(&client, &id).await, before);
+    let versions: i64 = sqlx::query_scalar("SELECT count(*) FROM node_versions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(versions, 0);
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn deleted_note_leaves_search_until_restored(pool: PgPool) {
+    let client = connect(pool).await;
+    let id = create(&client, "Boiler", "Serviced").await;
+
+    let deleted = output(
+        call(
+            &client,
+            "delete_node",
+            json!({ "id": id, "expected_revision": 1 }),
+        )
+        .await,
+    );
+
+    assert_eq!(deleted["revision"], 2);
+    assert!(found_ids(&client, "boiler").await.is_empty());
+    assert_ne!(read(&client, &id).await["deleted_at"], Value::Null);
+    for (tool, arguments) in [
+        ("delete_node", json!({ "id": id, "expected_revision": 2 })),
+        (
+            "update_node",
+            json!({ "id": id, "expected_revision": 2, "title": "New" }),
+        ),
+        (
+            "revert_node",
+            json!({ "id": id, "expected_revision": 2, "revision": 1 }),
+        ),
+    ] {
+        let message = error_text(&call(&client, tool, arguments).await);
+        assert!(message.contains("restore_node"), "{tool}: {message}");
+    }
+    let restore = json!({ "id": id, "expected_revision": 2 });
+    assert_eq!(
+        output(call(&client, "restore_node", restore).await)["revision"],
+        3
+    );
+    assert_eq!(
+        found_ids(&client, "boiler").await,
+        std::slice::from_ref(&id)
+    );
+    let again = json!({ "id": id, "expected_revision": 3 });
+    let message = error_text(&call(&client, "restore_node", again).await);
+    assert!(message.contains("not deleted"), "{message}");
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn revert_brings_back_earlier_text_for_search(pool: PgPool) {
+    let client = connect(pool).await;
+    let id = create(&client, "Cake", "Lemon").await;
+    let edit = json!({ "id": id, "expected_revision": 1, "title": "Pie", "body": "Apple" });
+    output(call(&client, "update_node", edit).await);
+
+    let revert = json!({ "id": id, "expected_revision": 2, "revision": 1 });
+    let reverted = output(call(&client, "revert_node", revert).await);
+
+    assert_eq!(
+        (&reverted["title"], &reverted["revision"]),
+        (&"Cake".into(), &3.into())
+    );
+    let found = output(call(&client, "search", json!({ "query": "lemon" })).await);
+    assert_eq!(found["results"][0]["passage"], "Lemon");
+    for revision in [3, 9] {
+        let revert = json!({ "id": id, "expected_revision": 3, "revision": revision });
+        let message = error_text(&call(&client, "revert_node", revert).await);
+        assert!(message.contains("get_history"), "{message}");
+    }
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn history_lists_newest_first_and_reads_one_version(pool: PgPool) {
+    let client = connect(pool).await;
+    let id = create(&client, "Cake", "Lemon").await;
+    let edit = json!({ "id": id, "expected_revision": 1, "title": "Pie" });
+    output(call(&client, "update_node", edit).await);
+    output(
+        call(
+            &client,
+            "delete_node",
+            json!({ "id": id, "expected_revision": 2 }),
+        )
+        .await,
+    );
+
+    let history = output(call(&client, "get_history", json!({ "id": id })).await);
+    let first = output(call(&client, "get_history", json!({ "id": id, "revision": 1 })).await);
+
+    assert_eq!(history["current_revision"], 3);
+    assert_eq!(history["version"], Value::Null);
+    let rows: Vec<_> = history["versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| json!([row["revision"], row["title"], row["deleted"]]))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            json!([3, "Pie", true]),
+            json!([2, "Pie", false]),
+            json!([1, "Cake", false])
+        ]
+    );
+    assert_eq!(
+        (&first["version"]["title"], &first["version"]["body"]),
+        (&"Cake".into(), &"Lemon".into())
+    );
+    let missing = call(&client, "get_history", json!({ "id": id, "revision": 4 })).await;
+    assert!(error_text(&missing).contains("revision"));
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn history_is_cut_at_one_hundred_versions(pool: PgPool) {
+    let client = connect(pool).await;
+    let id = create(&client, "Cake", "Lemon").await;
+    for revision in 1..=100 {
+        let edit = json!({ "id": id, "expected_revision": revision, "title": "Cake" });
+        output(call(&client, "update_node", edit).await);
+    }
+
+    let history = output(call(&client, "get_history", json!({ "id": id })).await);
+
+    let versions = history["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), 100);
+    assert_eq!(
+        (&versions[0]["revision"], &versions[99]["revision"]),
+        (&101.into(), &2.into())
+    );
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn list_filters_by_state_and_type_and_pages(pool: PgPool) {
+    let client = connect(pool).await;
+    let first = create(&client, "First", "").await;
+    let second = create(&client, "Second", "").await;
+    let third = create(&client, "Third", "").await;
+    output(
+        call(
+            &client,
+            "delete_node",
+            json!({ "id": second, "expected_revision": 1 }),
+        )
+        .await,
+    );
+    let edit = json!({ "id": first, "expected_revision": 1, "body": "changed" });
+    output(call(&client, "update_node", edit).await);
+
+    for (arguments, expected) in [
+        (json!({}), vec![&first, &third]),
+        (json!({ "type": "note", "limit": 1 }), vec![&first]),
+        (json!({ "limit": 1, "offset": 1 }), vec![&third]),
+        (json!({ "offset": 2 }), vec![]),
+        (json!({ "deleted": true }), vec![&second]),
+    ] {
+        let listed = output(call(&client, "list_nodes", arguments.clone()).await);
+        let ids: Vec<&Value> = listed["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| &node["id"])
+            .collect();
+        assert_eq!(ids, expected, "{arguments}");
+    }
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn broken_inputs_are_reported_as_tool_errors(pool: PgPool) {
+    let client = connect(pool).await;
+    let id = create(&client, "Cake", "").await;
+    let unknown = "00000000-0000-0000-0000-000000000000";
+
+    for (tool, arguments) in [
+        ("update_node", json!({ "id": id, "expected_revision": 1 })),
+        (
+            "update_node",
+            json!({ "id": id, "expected_revision": 1, "title": " " }),
+        ),
+        (
+            "update_node",
+            json!({ "id": unknown, "expected_revision": 1, "title": "a" }),
+        ),
+        (
+            "delete_node",
+            json!({ "id": "not-a-uuid", "expected_revision": 1 }),
+        ),
+        ("get_history", json!({ "id": unknown })),
+        ("list_nodes", json!({ "limit": 0 })),
+        ("list_nodes", json!({ "limit": 101 })),
+        ("list_nodes", json!({ "type": "recipe" })),
+    ] {
+        let result = call(&client, tool, arguments.clone()).await;
+
+        assert_eq!(result.is_error, Some(true), "{tool} {arguments}");
+    }
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn change_that_lands_while_another_embeds_wins(pool: PgPool) {
+    let client = connect(pool.clone()).await;
+    let id = create(&client, "Cake", "Lemon").await;
+    let (embedder, has_started, release) = HeldEmbedder::new();
+    let slow = connect_with(pool, embedder).await;
+    let arguments = object!({ "id": id.clone(), "expected_revision": 1, "body": "Slow" });
+    let pending = tokio::spawn(async move { call(&slow, "update_node", arguments.into()).await });
+    tokio::task::spawn_blocking(move || has_started.recv().unwrap())
+        .await
+        .unwrap();
+
+    let quick = json!({ "id": id, "expected_revision": 1, "body": "Quick" });
+    output(call(&client, "update_node", quick).await);
+    release.send(()).unwrap();
+
+    let message = error_text(&pending.await.unwrap());
+    assert!(message.contains("revision 2"), "{message}");
+    let node = read(&client, &id).await;
+    assert_eq!(
+        (&node["body"], &node["revision"]),
+        (&"Quick".into(), &2.into())
+    );
+}

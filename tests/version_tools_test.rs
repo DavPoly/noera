@@ -5,8 +5,13 @@
 
 mod support;
 
-use rmcp::model::CallToolResult;
+use std::time::Duration;
+
+use noera::graph::node_constants::MAX_LIST_LIMIT;
+use noera::graph::versioning::version_constants::MAX_HISTORY_VERSIONS;
+use rmcp::model::{CallToolRequest, CallToolRequestParams, CallToolResult, ClientRequest};
 use rmcp::object;
+use rmcp::service::PeerRequestOptions;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use support::mcp_client::{Client, HeldEmbedder, call, connect, connect_with, output};
@@ -98,8 +103,11 @@ async fn deleted_note_leaves_search_until_restored(pool: PgPool) {
     assert_eq!(deleted["revision"], 2);
     assert!(found_ids(&client, "boiler").await.is_empty());
     assert_ne!(read(&client, &id).await["deleted_at"], Value::Null);
+    let repeated = json!({ "id": id, "expected_revision": 2 });
+    let message = error_text(&call(&client, "delete_node", repeated).await);
+    assert!(message.contains("already deleted"), "{message}");
+    assert!(!message.contains("restore_node"), "{message}");
     for (tool, arguments) in [
-        ("delete_node", json!({ "id": id, "expected_revision": 2 })),
         (
             "update_node",
             json!({ "id": id, "expected_revision": 2, "title": "New" }),
@@ -192,10 +200,10 @@ async fn history_lists_newest_first_and_reads_one_version(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
-async fn history_is_cut_at_one_hundred_versions(pool: PgPool) {
+async fn history_is_cut_at_the_version_limit(pool: PgPool) {
     let client = connect(pool).await;
     let id = create(&client, "Cake", "Lemon").await;
-    for revision in 1..=100 {
+    for revision in 1..=MAX_HISTORY_VERSIONS {
         let edit = json!({ "id": id, "expected_revision": revision, "title": "Cake" });
         output(call(&client, "update_node", edit).await);
     }
@@ -203,10 +211,11 @@ async fn history_is_cut_at_one_hundred_versions(pool: PgPool) {
     let history = output(call(&client, "get_history", json!({ "id": id })).await);
 
     let versions = history["versions"].as_array().unwrap();
-    assert_eq!(versions.len(), 100);
+    assert_eq!(versions.len(), MAX_HISTORY_VERSIONS as usize);
+    let oldest = &versions[versions.len() - 1];
     assert_eq!(
-        (&versions[0]["revision"], &versions[99]["revision"]),
-        (&101.into(), &2.into())
+        (&versions[0]["revision"], &oldest["revision"]),
+        (&(MAX_HISTORY_VERSIONS + 1).into(), &2.into())
     );
 }
 
@@ -267,7 +276,7 @@ async fn broken_inputs_are_reported_as_tool_errors(pool: PgPool) {
         ),
         ("get_history", json!({ "id": unknown })),
         ("list_nodes", json!({ "limit": 0 })),
-        ("list_nodes", json!({ "limit": 101 })),
+        ("list_nodes", json!({ "limit": MAX_LIST_LIMIT + 1 })),
         ("list_nodes", json!({ "type": "recipe" })),
     ] {
         let result = call(&client, tool, arguments.clone()).await;
@@ -299,4 +308,59 @@ async fn change_that_lands_while_another_embeds_wins(pool: PgPool) {
         (&node["body"], &node["revision"]),
         (&"Quick".into(), &2.into())
     );
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn delete_that_lands_while_an_update_embeds_wins(pool: PgPool) {
+    let client = connect(pool.clone()).await;
+    let id = create(&client, "Cake", "Lemon").await;
+    let (embedder, has_started, release) = HeldEmbedder::new();
+    let slow = connect_with(pool, embedder).await;
+    let arguments = object!({ "id": id.clone(), "expected_revision": 1, "body": "Slow" });
+    let pending = tokio::spawn(async move { call(&slow, "update_node", arguments.into()).await });
+    tokio::task::spawn_blocking(move || has_started.recv().unwrap())
+        .await
+        .unwrap();
+
+    let delete = json!({ "id": id, "expected_revision": 1 });
+    output(call(&client, "delete_node", delete).await);
+    release.send(()).unwrap();
+
+    let message = error_text(&pending.await.unwrap());
+    assert!(message.contains("revision 2"), "{message}");
+    let node = read(&client, &id).await;
+    assert_eq!(
+        (&node["body"], &node["revision"]),
+        (&"Lemon".into(), &2.into())
+    );
+    assert_ne!(node["deleted_at"], Value::Null);
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn cancelled_update_is_not_stored(pool: PgPool) {
+    let client = connect(pool.clone()).await;
+    let id = create(&client, "Cake", "Lemon").await;
+    let before = read(&client, &id).await;
+    let (embedder, has_started, release) = HeldEmbedder::new();
+    let slow = connect_with(pool, embedder).await;
+    let arguments = object!({ "id": id.clone(), "expected_revision": 1, "body": "Apple" });
+    let request = ClientRequest::CallToolRequest(CallToolRequest::new(
+        CallToolRequestParams::new("update_node").with_arguments(arguments),
+    ));
+    let handle = slow
+        .send_cancellable_request(request, PeerRequestOptions::no_options())
+        .await
+        .unwrap();
+    tokio::task::spawn_blocking(move || has_started.recv().unwrap())
+        .await
+        .unwrap();
+
+    handle.cancel(None).await.unwrap();
+    // Messages are handled in order, so the answer shows the cancellation arrived.
+    slow.list_all_tools().await.unwrap();
+    release.send(()).unwrap();
+    // The cancelled request gets no answer, so wait for the handler to finish.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    assert_eq!(read(&client, &id).await, before);
 }

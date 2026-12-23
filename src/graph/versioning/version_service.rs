@@ -26,6 +26,13 @@ enum Change {
     Restore,
 }
 
+/// The state a node must be in for a change to apply to it.
+#[derive(Clone, Copy)]
+enum RequiredState {
+    Live,
+    Deleted,
+}
+
 /// Changes to existing nodes.
 ///
 /// Every change names the revision it was made from and keeps the version it replaces.
@@ -75,13 +82,14 @@ impl VersionService {
         is_cancelled: impl Fn() -> bool + Send,
     ) -> Result<Node, Error> {
         self.live_node(target).await?;
-        let mut connection = self.pool.acquire().await?;
-        let text = version_gateway::find_earlier_text(&mut connection, target.id, revision)
+        if revision >= target.expected_revision {
+            return Err(Error::RevisionNotFound);
+        }
+        let earlier = version_gateway::find_version(&self.pool, target.id, revision)
             .await?
             .ok_or(Error::RevisionNotFound)?;
-        // Embedding is slow, so no connection is held meanwhile.
-        drop(connection);
-        self.rewrite(target, text, is_cancelled).await
+        self.rewrite(target, (earlier.title, earlier.body), is_cancelled)
+            .await
     }
 
     /// Marks a node deleted. Its passages are kept, and search skips them.
@@ -89,7 +97,7 @@ impl VersionService {
     /// # Errors
     ///
     /// Returns [`Error::NodeNotFound`], [`Error::RevisionConflict`],
-    /// [`Error::NodeDeleted`], [`Error::Cancelled`] or [`Error::Database`].
+    /// [`Error::NodeAlreadyDeleted`], [`Error::Cancelled`] or [`Error::Database`].
     pub async fn delete(
         &self,
         target: Target,
@@ -141,7 +149,7 @@ impl VersionService {
         let node = node_gateway::find_node(&self.pool, target.id)
             .await?
             .ok_or(Error::NodeNotFound)?;
-        check_state(&node, target.expected_revision, false)?;
+        check_state(&node, target.expected_revision, RequiredState::Live)?;
         Ok(node)
     }
 
@@ -172,8 +180,16 @@ impl VersionService {
         let current = version_gateway::lock_node(&mut transaction, target.id)
             .await?
             .ok_or(Error::NodeNotFound)?;
-        let needs_deleted = matches!(change, Change::Restore);
-        check_state(&current, target.expected_revision, needs_deleted)?;
+        let required = match change {
+            Change::Restore => RequiredState::Deleted,
+            Change::Rewrite { .. } | Change::Delete => RequiredState::Live,
+        };
+        check_state(&current, target.expected_revision, required).map_err(|error| {
+            match (error, &change) {
+                (Error::NodeDeleted, Change::Delete) => Error::NodeAlreadyDeleted,
+                (error, _) => error,
+            }
+        })?;
         version_gateway::archive_node(&mut transaction, target.id).await?;
         let saved = self.write(&mut transaction, target, change).await?;
         if is_cancelled() {
@@ -217,15 +233,15 @@ impl VersionService {
     }
 }
 
-fn check_state(node: &Node, expected_revision: i32, needs_deleted: bool) -> Result<(), Error> {
+fn check_state(node: &Node, expected_revision: i32, required: RequiredState) -> Result<(), Error> {
     if node.revision != expected_revision {
         return Err(Error::RevisionConflict {
             current: node.revision,
         });
     }
-    match (node.deleted_at.is_some(), needs_deleted) {
-        (true, false) => Err(Error::NodeDeleted),
-        (false, true) => Err(Error::NodeNotDeleted),
+    match (node.deleted_at.is_some(), required) {
+        (true, RequiredState::Live) => Err(Error::NodeDeleted),
+        (false, RequiredState::Deleted) => Err(Error::NodeNotDeleted),
         _ => Ok(()),
     }
 }

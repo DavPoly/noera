@@ -1,0 +1,224 @@
+//! Turning a Markdown body into passages.
+
+use super::markdown_outline::outline;
+use super::passage_model::Passage;
+use super::passage_packer::Packer;
+
+/// Splits a Markdown body into passages of at most `max_chars` characters.
+///
+/// A passage starts at each heading that is not inside a block quote or list. A longer section is
+/// cut between top-level blocks, then lines, then words, then characters. Contents are slices of
+/// `body` in order, none of them blank, and together they hold all its non-whitespace text.
+///
+/// A `max_chars` of 0 allows no text at all, so it returns no passages.
+///
+/// ```
+/// use noera::retrieval::chunking::split_markdown;
+///
+/// let passages = split_markdown("# Trip\n\n## Food\n\nRamen.", 100);
+/// assert_eq!(passages[1].heading_path, ["Trip", "Food"]);
+/// assert_eq!(passages[1].content, "## Food\n\nRamen.");
+/// ```
+#[must_use]
+pub fn split_markdown(body: &str, max_chars: usize) -> Vec<Passage> {
+    if max_chars == 0 {
+        return Vec::new();
+    }
+    let mut packer = Packer::new(body, max_chars);
+    let mut passages = Vec::new();
+    for section in outline(body, max_chars) {
+        for content in packer.pack(&section) {
+            let heading_path = section.heading_path.clone();
+            passages.push(Passage {
+                heading_path,
+                content: content.to_owned(),
+            });
+        }
+    }
+    passages
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TRICKY_BODIES: &[&str] = &[
+        "",
+        " \n\t\n",
+        "plain text",
+        "intro\n\n# One\n\ntext\n\n## Two\n\n### Three\n\n# Four",
+        "Setext\n===\n\nbody\n\nSecond\nline\n---\nmore",
+        "```\n# not a heading\n\n\n```\n\n    indented code\n    more\n",
+        "> # quoted\n> text\n\n- # listed\n  item\n\n1. one\n2. two",
+        "# Über café 🎉\r\n\r\nnaïve façade\r\n日本語のテキストです。\r\n",
+        "  # indented heading\n   text after\u{a0}a no-break space\u{3000}and wide one",
+        "[ref]: http://example.com\n\n<div>\n# html\n</div>\n\n---\n\n| a | b |\n|---|---|",
+        "#\n\nempty heading\n\n## \n\nx",
+        "old\rmac\r# endings\r",
+    ];
+
+    fn visible(text: &str) -> String {
+        text.chars()
+            .filter(|character| !character.is_whitespace())
+            .collect()
+    }
+
+    fn assert_invariants(body: &str, max_chars: usize) {
+        let passages = split_markdown(body, max_chars);
+        let mut rest = body;
+        for passage in &passages {
+            let content = passage.content.as_str();
+            assert!(
+                !content.trim().is_empty(),
+                "blank passage for {body:?} at {max_chars}"
+            );
+            assert!(
+                content.chars().count() <= max_chars,
+                "{content:?} exceeds {max_chars}"
+            );
+            let found = rest.find(content);
+            assert!(found.is_some(), "{content:?} is out of order in {body:?}");
+            rest = &rest[found.unwrap_or_default() + content.len()..];
+        }
+        let joined: String = passages
+            .iter()
+            .map(|passage| visible(&passage.content))
+            .collect();
+        assert_eq!(
+            joined,
+            visible(body),
+            "text lost or repeated at {max_chars}"
+        );
+    }
+
+    fn contents(body: &str, max_chars: usize) -> Vec<String> {
+        split_markdown(body, max_chars)
+            .into_iter()
+            .map(|passage| passage.content)
+            .collect()
+    }
+
+    fn paths(body: &str) -> Vec<Vec<String>> {
+        split_markdown(body, 1000)
+            .into_iter()
+            .map(|passage| passage.heading_path)
+            .collect()
+    }
+
+    #[test]
+    fn keeps_the_invariants_at_every_limit() {
+        for body in TRICKY_BODIES {
+            for max_chars in 1..=40 {
+                assert_invariants(body, max_chars);
+            }
+        }
+    }
+
+    #[test]
+    fn keeps_the_invariants_for_generated_bodies() {
+        const PARTS: &[&str] = &[
+            "a", "word", "é", "🎉", " ", "  ", "    ", "\n", "\r\n", "\t", "# ", "## ", "===",
+            "---", "> ", "- ", "```", "`", "*", "[", "](", "<", "|",
+        ];
+        let mut state = 7_usize;
+        for _ in 0..2000 {
+            let mut body = String::new();
+            for _ in 0..60 {
+                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345) % (1 << 31);
+                body.push_str(PARTS[(state >> 16) % PARTS.len()]);
+            }
+            assert_invariants(&body, 1 + state % 30);
+        }
+    }
+
+    #[test]
+    fn starts_a_passage_at_each_heading_with_its_path() {
+        let body = "intro\n# A\ntext\n## B *bold* `code`\n### C\nD\nE\n---\n# F";
+
+        let expected: [&[&str]; 6] = [
+            &[],
+            &["A"],
+            &["A", "B bold code"],
+            &["A", "B bold code", "C"],
+            &["A", "D E"],
+            &["F"],
+        ];
+        assert_eq!(paths(body), expected);
+        assert_eq!(contents(body, 1000)[4], "D\nE\n---");
+    }
+
+    #[test]
+    fn reads_front_matter_as_text_rather_than_a_heading() {
+        let body = "---\ntitle: Trip\n# comment\n---\n\n# Food\n\nRamen.";
+
+        assert_eq!(
+            contents(body, 1000),
+            ["---\ntitle: Trip\n# comment\n---", "# Food\n\nRamen."]
+        );
+        assert_eq!(paths(body), [vec![], vec!["Food".to_owned()]]);
+        for max_chars in 1..=40 {
+            assert_invariants(body, max_chars);
+        }
+    }
+
+    #[test]
+    fn keeps_a_heading_that_follows_a_rule() {
+        let body = "text\n\n---\n## Food\n\nRamen.\n\n---";
+
+        assert_eq!(paths(body), [vec![], vec!["Food".to_owned()]]);
+    }
+
+    #[test]
+    fn ignores_headings_in_code_quotes_and_lists() {
+        let body = "```\n# code\n```\n\n> # quote\n\n- # item";
+
+        assert_eq!(contents(body, 1000), [body]);
+        assert_eq!(paths(body), [Vec::<String>::new()]);
+    }
+
+    #[test]
+    fn cuts_between_blocks_before_lines() {
+        let body = "one two\n\nthree\nfour";
+
+        assert_eq!(contents(body, 12), ["one two", "three\nfour"]);
+    }
+
+    #[test]
+    fn cuts_a_long_block_at_lines_then_words_then_characters() {
+        assert_eq!(contents("ab\ncd\nef", 5), ["ab\ncd", "ef"]);
+        assert_eq!(contents("ab cd ef", 5), ["ab cd", "ef"]);
+        assert_eq!(contents("ab ééééééé", 3), ["ab", "ééé", "ééé", "é"]);
+    }
+
+    #[test]
+    fn keeps_the_indentation_of_code() {
+        let body = "text\n\n    let a;\n    let b;";
+
+        assert_eq!(contents(body, 22), ["text", "    let a;\n    let b;"]);
+    }
+
+    #[test]
+    fn returns_nothing_when_no_character_is_allowed() {
+        assert!(split_markdown("text", 0).is_empty());
+    }
+
+    #[test]
+    fn cuts_a_heading_title_to_the_limit() {
+        let passages = split_markdown("# abcdefgh", 4);
+
+        assert!(
+            passages
+                .iter()
+                .all(|passage| passage.heading_path == ["abcd"])
+        );
+    }
+
+    #[test]
+    fn handles_large_adversarial_bodies() {
+        for part in ["a ", "x", " \n", "# h\n", "> ", "[", "*a_ ", "- a\n"] {
+            let body = part.repeat(20_000);
+            assert_invariants(&body, 1);
+            assert_invariants(&body, 500);
+        }
+    }
+}

@@ -108,6 +108,9 @@ pub enum Error {
     /// The change is not possible while the node is deleted.
     #[error("the node is deleted; call `restore_node` before changing it")]
     NodeDeleted,
+    /// A deleted node cannot be deleted again.
+    #[error("the node is already deleted; nothing to do")]
+    NodeAlreadyDeleted,
     /// Only a deleted node can be restored.
     #[error("the node is not deleted, so there is nothing to restore")]
     NodeNotDeleted,

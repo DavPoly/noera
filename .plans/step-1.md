@@ -1,11 +1,13 @@
 # Step 1: knowledge graph with hybrid search
 
-- Status: in-progress (pull request 1, split into 1a, 1b, 1c)
+- Status: in-progress (pull request 2; pull request 1 is merged)
 - BASE (pull request 1): dab43eb23e701d481feaf590d7daef33a0de88f5
+- BASE (pull request 2): e55114d57f99bd7055a27381447918e6e91de38f
 - Pull request branches: feat/project-setup, feat/note-search,
   feat/mcp-server, feat/safe-edits, feat/knowledge-graph,
   feat/hybrid-search, feat/profile, feat/search-context-and-guide
-- Subagent branches: feat/skeleton, chore/checks
+- Subagent branches: feat/skeleton, chore/checks, feat/versioned-nodes,
+  feat/chunking
 
 ## Goal
 
@@ -89,6 +91,59 @@ building on it. Stop and ask if memory is above 2.5 GB, loading takes over
 Verification: `cargo fmt --check`, `cargo clippy --all-targets -- -D
 warnings`, `cargo test` against Postgres, and one ignored test that runs the
 real model.
+
+## Pull request 2: interfaces (approved)
+
+Branch `feat/safe-edits`. T3 and T4 run in parallel.
+
+### T3: versioned nodes
+
+Migration `0002`: `node_versions(node_id fk, revision, title, body,
+updated_at, deleted_at)`, primary key `(node_id, revision)`. It holds the
+versions a node had before. `0001` is not edited. `build.rs` rebuilds the
+program when `migrations/` changes.
+
+Every change copies the current row into `node_versions`, then raises
+`revision` and sets `updated_at`, in one transaction. A change names
+`expected_revision` and is refused when the node is at another one, also when
+it changed while the text was being embedded. Nothing is saved when the
+embedding fails or the client cancels. Nothing is ever erased.
+
+Tools:
+
+- `update_node {id, expected_revision, title?, body?}`: at least one of
+  `title` and `body`; not for a deleted node; replaces the node's passages.
+  Returns id, type, title, revision
+- `delete_node {id, expected_revision}`: sets `deleted_at`, keeps passages.
+  Refused when already deleted. Same return
+- `restore_node {id, expected_revision}`: refused when not deleted. Same
+  return
+- `revert_node {id, revision, expected_revision}`: title and body of an
+  earlier revision become a new one; not for a deleted node. Same return
+- `get_history {id, revision?}`: returns `current_revision` and `versions`
+  (revision, title, updated_at, deleted), newest first, at most 100, the
+  current one included. With `revision`, also `version` with that body
+- `list_nodes {type?, deleted = false, limit = 20 (max 100), offset = 0}`:
+  `deleted = true` lists only deleted nodes. Newest change first. Returns id,
+  type, title, revision, updated_at, deleted_at
+
+`update_node`, `delete_node` and `revert_node` are marked destructive. Logs
+hold ids, never content. Server instructions and tool descriptions are
+updated.
+
+### T4: passage splitter (not connected yet)
+
+`retrieval::chunking`: `split_markdown(body, max_chars) -> Vec<Passage>`,
+`Passage { heading_path: Vec<String>, content: String }`, using
+`pulldown-cmark`. A passage starts at each heading; `content` is source text,
+heading line included; `heading_path` is the enclosing headings and its own.
+A longer section splits between blocks, then lines, then words, then
+characters. No passage is blank or longer than `max_chars`, and no
+non-whitespace text is lost or repeated.
+
+Files: T4 owns `Cargo.toml`, `Cargo.lock`, `src/retrieval/mod.rs` and
+`src/retrieval/chunking/`. T3 owns `build.rs`, `migrations/`, the rest of
+`src/` and `tests/`.
 
 ## Decisions log
 

@@ -87,23 +87,6 @@ pub async fn set_deleted(
     .await
 }
 
-/// Title and body of an earlier version.
-///
-/// # Errors
-///
-/// Returns an error when the query fails.
-pub async fn find_earlier_text(
-    connection: &mut PgConnection,
-    id: Uuid,
-    revision: i32,
-) -> Result<Option<(String, String)>, sqlx::Error> {
-    sqlx::query_as("SELECT title, body FROM node_versions WHERE node_id = $1 AND revision = $2")
-        .bind(id)
-        .bind(revision)
-        .fetch_optional(connection)
-        .await
-}
-
 /// The newest versions of a node, the current one first. Empty when there is no such node.
 ///
 /// # Errors

@@ -75,13 +75,14 @@ impl VersionService {
         is_cancelled: impl Fn() -> bool + Send,
     ) -> Result<Node, Error> {
         self.live_node(target).await?;
-        let mut connection = self.pool.acquire().await?;
-        let text = version_gateway::find_earlier_text(&mut connection, target.id, revision)
+        if revision >= target.expected_revision {
+            return Err(Error::RevisionNotFound);
+        }
+        let earlier = version_gateway::find_version(&self.pool, target.id, revision)
             .await?
             .ok_or(Error::RevisionNotFound)?;
-        // Embedding is slow, so no connection is held meanwhile.
-        drop(connection);
-        self.rewrite(target, text, is_cancelled).await
+        self.rewrite(target, (earlier.title, earlier.body), is_cancelled)
+            .await
     }
 
     /// Marks a node deleted. Its passages are kept, and search skips them.

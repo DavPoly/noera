@@ -1,0 +1,5 @@
+/target
+/.fastembed_cache
+/.claude/temp_worktree
+.env
+.env.*

@@ -1,0 +1,33 @@
+# Local Postgres with pgvector for Noera. It listens on 127.0.0.1 only.
+#
+# Pick a password made of letters and digits (it goes into a URL), then:
+#
+#   export NOERA_DB_PASSWORD=<your password>
+#   docker compose up -d --wait
+#   export DATABASE_URL="postgres://noera:${NOERA_DB_PASSWORD}@127.0.0.1:5432/noera"
+#   noera setup
+#
+# The password is applied when the data volume is first created. Set NOERA_DB_PORT
+# if port 5432 is taken, and use the same port in DATABASE_URL.
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: noera
+      POSTGRES_DB: noera
+      POSTGRES_PASSWORD: ${NOERA_DB_PASSWORD:?set NOERA_DB_PASSWORD to a local database password}
+    ports:
+      - "127.0.0.1:${NOERA_DB_PORT:-5432}:5432"
+    volumes:
+      - noera-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: while the database is first created, a temporary server answers on the
+      # local socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "noera", "-d", "noera"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  noera-data:

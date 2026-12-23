@@ -1,11 +1,13 @@
-//! The tools that change nodes.
+//! The tools that change nodes and read their history.
 
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::{tool, tool_router};
 use tokio_util::sync::CancellationToken;
 
-use super::version_constants::UPDATE_NODE_DESCRIPTION;
-use super::version_model::UpdateNodeInput;
+use super::version_constants::{
+    GET_HISTORY_DESCRIPTION, REVERT_NODE_DESCRIPTION, UPDATE_NODE_DESCRIPTION,
+};
+use super::version_model::{GetHistoryInput, HistoryOutput, RevertNodeInput, UpdateNodeInput};
 use crate::common::errors::Error;
 use crate::graph::node_model::Node;
 use crate::graph::versioning::version_model::{NodeEdit, Target};
@@ -50,5 +52,39 @@ impl ToolServer {
             .update(target, edit, || cancellation.is_cancelled())
             .await;
         changed("update_node", result)
+    }
+
+    #[tool(
+        description = REVERT_NODE_DESCRIPTION,
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false)
+    )]
+    async fn revert_node(
+        &self,
+        Parameters(input): Parameters<RevertNodeInput>,
+        cancellation: CancellationToken,
+    ) -> Result<Json<SavedNodeOutput>, String> {
+        let target = target("revert_node", &input.id, input.expected_revision)?;
+        let result = self
+            .versions
+            .revert(target, input.revision, || cancellation.is_cancelled())
+            .await;
+        changed("revert_node", result)
+    }
+
+    #[tool(
+        description = GET_HISTORY_DESCRIPTION,
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_history(
+        &self,
+        Parameters(input): Parameters<GetHistoryInput>,
+    ) -> Result<Json<HistoryOutput>, String> {
+        let id = parse_id("get_history", &input.id)?;
+        let history = self
+            .versions
+            .history(id, input.revision)
+            .await
+            .map_err(|error| report("get_history", &error))?;
+        Ok(Json(history.into()))
     }
 }

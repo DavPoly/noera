@@ -3,7 +3,7 @@
 use sqlx::types::chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use super::node_constants::{MAX_BODY_CHARS, MAX_TITLE_CHARS};
+use super::node_constants::{MAX_BODY_CHARS, MAX_LIST_LIMIT, MAX_TITLE_CHARS};
 use crate::common::errors::ValidationError;
 use crate::common::validation::check_text;
 
@@ -85,6 +85,89 @@ impl NewNode {
     pub fn body(&self) -> &str {
         &self.body
     }
+}
+
+/// A page of nodes that passed validation.
+#[derive(Debug, Clone)]
+pub struct ListRequest {
+    node_type: Option<String>,
+    deleted: bool,
+    limit: u32,
+    offset: u32,
+}
+
+impl ListRequest {
+    /// Checks the limits of a listing. `deleted` picks the deleted nodes instead of the
+    /// live ones.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ValidationError`] when the limit is outside 1 to [`MAX_LIST_LIMIT`] or
+    /// the type cannot be a type name.
+    pub fn new(
+        node_type: Option<String>,
+        deleted: bool,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Self, ValidationError> {
+        if let Some(node_type) = &node_type {
+            check_text("type", node_type, MAX_TITLE_CHARS)?;
+        }
+        if !(1..=MAX_LIST_LIMIT).contains(&limit) {
+            return Err(ValidationError::OutOfRange {
+                field: "limit",
+                min: 1,
+                max: MAX_LIST_LIMIT,
+            });
+        }
+        Ok(Self {
+            node_type,
+            deleted,
+            limit,
+            offset,
+        })
+    }
+
+    /// The only type wanted, or `None` for all.
+    #[must_use]
+    pub fn node_type(&self) -> Option<&str> {
+        self.node_type.as_deref()
+    }
+
+    /// Whether the deleted nodes are wanted.
+    #[must_use]
+    pub fn deleted(&self) -> bool {
+        self.deleted
+    }
+
+    /// Largest number of nodes wanted.
+    #[must_use]
+    pub fn limit(&self) -> u32 {
+        self.limit
+    }
+
+    /// Number of nodes to skip.
+    #[must_use]
+    pub fn offset(&self) -> u32 {
+        self.offset
+    }
+}
+
+/// A node as listed, without its body.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct NodeSummary {
+    /// Identifier.
+    pub id: Uuid,
+    /// Name of the node type.
+    pub node_type: String,
+    /// Short name of the node.
+    pub title: String,
+    /// Version number.
+    pub revision: i32,
+    /// When the node last changed.
+    pub updated_at: DateTime<Utc>,
+    /// When the node was deleted, if it was.
+    pub deleted_at: Option<DateTime<Utc>>,
 }
 
 #[cfg(test)]

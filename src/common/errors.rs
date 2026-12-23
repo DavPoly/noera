@@ -21,6 +21,25 @@ pub enum ConfigError {
     },
 }
 
+/// The embedding model could not produce a vector.
+#[derive(Debug, thiserror::Error)]
+pub enum EmbeddingError {
+    /// The model cannot be loaded or run.
+    #[error("embedding failed: {0}; run `noera setup` to check the model")]
+    Model(String),
+    /// The text is longer than the model is given; nothing is cut off.
+    #[error(
+        "the text is too long for the embedding model ({tokens} tokens, at most {max}); \
+         shorten it"
+    )]
+    TooLong {
+        /// Tokens in the text.
+        tokens: usize,
+        /// Largest allowed number of tokens.
+        max: usize,
+    },
+}
+
 /// Input that breaks a documented limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ValidationError {

@@ -4,7 +4,7 @@ use pgvector::Vector;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use super::node_model::{NewNode, Node};
+use super::node_model::{ListRequest, NewNode, Node, NodeSummary};
 
 /// Names of all node types, in alphabetical order.
 ///
@@ -75,6 +75,22 @@ pub async fn insert_chunk(
     Ok(())
 }
 
+/// Removes every passage of a node, ahead of writing new ones.
+///
+/// # Errors
+///
+/// Returns an error when the delete fails.
+pub async fn delete_chunks(
+    connection: &mut PgConnection,
+    node_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM chunks WHERE node_id = $1")
+        .bind(node_id)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
 /// The node with this id, including a deleted one.
 ///
 /// # Errors
@@ -87,5 +103,27 @@ pub async fn find_node(pool: &PgPool, id: Uuid) -> Result<Option<Node>, sqlx::Er
     )
     .bind(id)
     .fetch_optional(pool)
+    .await
+}
+
+/// One page of live or deleted nodes, the latest change first.
+///
+/// # Errors
+///
+/// Returns an error when the query fails.
+pub async fn list_nodes(
+    pool: &PgPool,
+    request: &ListRequest,
+) -> Result<Vec<NodeSummary>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, node_type, title, revision, updated_at, deleted_at FROM nodes \
+         WHERE (deleted_at IS NOT NULL) = $1 AND ($2::text IS NULL OR node_type = $2) \
+         ORDER BY updated_at DESC, id LIMIT $3 OFFSET $4",
+    )
+    .bind(request.deleted())
+    .bind(request.node_type())
+    .bind(i64::from(request.limit()))
+    .bind(i64::from(request.offset()))
+    .fetch_all(pool)
     .await
 }

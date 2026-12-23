@@ -7,9 +7,20 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::node_gateway::{self, NewChunk};
-use super::node_model::{NewNode, Node};
+use super::node_model::{ListRequest, NewNode, Node, NodeSummary};
 use crate::common::errors::Error;
 use crate::retrieval::embedding::embedder::{Embedder, run_blocking};
+
+/// Vector of a whole node, which is its one passage.
+pub(super) async fn embed_document(
+    embedder: &Arc<dyn Embedder>,
+    title: String,
+    body: String,
+) -> Result<Vector, Error> {
+    let embedding =
+        run_blocking(embedder, move |model| model.embed_document(&title, &body)).await?;
+    Ok(Vector::from(embedding))
+}
 
 /// Operations on nodes.
 #[derive(Clone)]
@@ -39,17 +50,9 @@ impl NodeService {
         node: NewNode,
         is_cancelled: impl Fn() -> bool + Send,
     ) -> Result<Node, Error> {
-        let known = node_gateway::list_node_types(&self.pool).await?;
-        if !known.iter().any(|name| name == node.node_type()) {
-            return Err(Error::UnknownNodeType {
-                known: known.join(", "),
-            });
-        }
+        self.check_type(node.node_type()).await?;
         let (title, body) = (node.title().to_owned(), node.body().to_owned());
-        let embedding = run_blocking(&self.embedder, move |model| {
-            model.embed_document(&title, &body)
-        })
-        .await?;
+        let embedding = embed_document(&self.embedder, title, body).await?;
 
         let mut transaction = self.pool.begin().await?;
         let saved = node_gateway::insert_node(&mut transaction, &node).await?;
@@ -57,7 +60,7 @@ impl NodeService {
             node_id: saved.id,
             ordinal: 0,
             content: node.body(),
-            embedding: Vector::from(embedding),
+            embedding,
             model: self.embedder.model_name(),
         };
         node_gateway::insert_chunk(&mut transaction, chunk).await?;
@@ -78,5 +81,28 @@ impl NodeService {
         node_gateway::find_node(&self.pool, id)
             .await?
             .ok_or(Error::NodeNotFound)
+    }
+
+    /// One page of live or deleted nodes, the latest change first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownNodeType`] or [`Error::Database`].
+    pub async fn list(&self, request: ListRequest) -> Result<Vec<NodeSummary>, Error> {
+        if let Some(node_type) = request.node_type() {
+            self.check_type(node_type).await?;
+        }
+        Ok(node_gateway::list_nodes(&self.pool, &request).await?)
+    }
+
+    async fn check_type(&self, node_type: &str) -> Result<(), Error> {
+        let known = node_gateway::list_node_types(&self.pool).await?;
+        if known.iter().any(|name| name == node_type) {
+            Ok(())
+        } else {
+            Err(Error::UnknownNodeType {
+                known: known.join(", "),
+            })
+        }
     }
 }

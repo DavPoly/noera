@@ -7,6 +7,8 @@ mod support;
 
 use std::time::Duration;
 
+use noera::graph::node_constants::MAX_LIST_LIMIT;
+use noera::graph::versioning::version_constants::MAX_HISTORY_VERSIONS;
 use rmcp::model::{CallToolRequest, CallToolRequestParams, CallToolResult, ClientRequest};
 use rmcp::object;
 use rmcp::service::PeerRequestOptions;
@@ -198,10 +200,10 @@ async fn history_lists_newest_first_and_reads_one_version(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
-async fn history_is_cut_at_one_hundred_versions(pool: PgPool) {
+async fn history_is_cut_at_the_version_limit(pool: PgPool) {
     let client = connect(pool).await;
     let id = create(&client, "Cake", "Lemon").await;
-    for revision in 1..=100 {
+    for revision in 1..=MAX_HISTORY_VERSIONS {
         let edit = json!({ "id": id, "expected_revision": revision, "title": "Cake" });
         output(call(&client, "update_node", edit).await);
     }
@@ -209,10 +211,11 @@ async fn history_is_cut_at_one_hundred_versions(pool: PgPool) {
     let history = output(call(&client, "get_history", json!({ "id": id })).await);
 
     let versions = history["versions"].as_array().unwrap();
-    assert_eq!(versions.len(), 100);
+    assert_eq!(versions.len(), MAX_HISTORY_VERSIONS as usize);
+    let oldest = &versions[versions.len() - 1];
     assert_eq!(
-        (&versions[0]["revision"], &versions[99]["revision"]),
-        (&101.into(), &2.into())
+        (&versions[0]["revision"], &oldest["revision"]),
+        (&(MAX_HISTORY_VERSIONS + 1).into(), &2.into())
     );
 }
 
@@ -273,7 +276,7 @@ async fn broken_inputs_are_reported_as_tool_errors(pool: PgPool) {
         ),
         ("get_history", json!({ "id": unknown })),
         ("list_nodes", json!({ "limit": 0 })),
-        ("list_nodes", json!({ "limit": 101 })),
+        ("list_nodes", json!({ "limit": MAX_LIST_LIMIT + 1 })),
         ("list_nodes", json!({ "type": "recipe" })),
     ] {
         let result = call(&client, tool, arguments.clone()).await;

@@ -111,8 +111,8 @@ pub enum Error {
     /// Only a deleted node can be restored.
     #[error("the node is not deleted, so there is nothing to restore")]
     NodeNotDeleted,
-    /// The node never had the requested revision.
-    #[error("the node has no such earlier revision; use `get_history` to list them")]
+    /// The node never had the requested revision, or it is not an earlier one.
+    #[error("the node has no such revision (reverting needs an earlier one); use `get_history`")]
     RevisionNotFound,
     /// The database rejected a request or could not be reached.
     #[error(

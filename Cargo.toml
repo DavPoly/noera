@@ -8,11 +8,26 @@ license = "MIT"
 publish = false
 
 [dependencies]
+candle-core = "0.11"
+fastembed = { version = "8.1", default-features = false, features = [
+    "embeddinggemma-2",
+    "hf-hub-native-tls",
+    "onig",
+] }
+hf-hub = { version = "0.5", default-features = false }
+pgvector = { version = "0.4", features = ["sqlx"] }
 sqlx = { version = "0.9", default-features = false, features = [
     "runtime-tokio",
     "postgres",
+    "uuid",
+    "chrono",
+    "migrate",
+    "macros",
 ] }
 thiserror = "2"
+tokenizers = { version = "1", default-features = false, features = ["convert", "regex"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+uuid = "1"
 
 [lints.rust]
 missing_docs = "warn"

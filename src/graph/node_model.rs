@@ -1,0 +1,138 @@
+//! Shapes of nodes and the validation of new ones.
+
+use sqlx::types::chrono::{DateTime, Utc};
+use uuid::Uuid;
+
+use super::node_constants::{MAX_BODY_CHARS, MAX_TITLE_CHARS};
+use crate::common::errors::ValidationError;
+use crate::common::validation::check_text;
+
+/// A stored node.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Node {
+    /// Identifier.
+    pub id: Uuid,
+    /// Name of the node type.
+    pub node_type: String,
+    /// Short name of the node.
+    pub title: String,
+    /// Full text.
+    pub body: String,
+    /// Version number, starting at 1.
+    pub revision: i32,
+    /// When the node was saved.
+    pub created_at: DateTime<Utc>,
+    /// When the node last changed.
+    pub updated_at: DateTime<Utc>,
+    /// When the node was deleted, if it was.
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+/// A node that passed validation and is ready to be saved.
+#[derive(Debug, Clone)]
+pub struct NewNode {
+    node_type: String,
+    title: String,
+    body: String,
+}
+
+impl NewNode {
+    /// Checks the limits of a node before it is saved.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ValidationError`] when the title is blank or longer than
+    /// [`MAX_TITLE_CHARS`], the body is longer than [`MAX_BODY_CHARS`], or either holds
+    /// a NUL character.
+    pub fn new(node_type: String, title: String, body: String) -> Result<Self, ValidationError> {
+        if title.trim().is_empty() {
+            return Err(ValidationError::Blank { field: "title" });
+        }
+        check_text("title", &title, MAX_TITLE_CHARS)?;
+        check_text("body", &body, MAX_BODY_CHARS)?;
+        check_text("type", &node_type, MAX_TITLE_CHARS)?;
+        Ok(Self {
+            node_type,
+            title,
+            body,
+        })
+    }
+
+    /// Name of the node type.
+    #[must_use]
+    pub fn node_type(&self) -> &str {
+        &self.node_type
+    }
+
+    /// Short name of the node.
+    #[must_use]
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// Full text.
+    #[must_use]
+    pub fn body(&self) -> &str {
+        &self.body
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn new_note(title: &str, body: &str) -> Result<NewNode, ValidationError> {
+        NewNode::new("note".to_owned(), title.to_owned(), body.to_owned())
+    }
+
+    #[test]
+    fn longest_title_and_body_are_accepted() {
+        // Multi-byte characters show that the limits count characters, not bytes.
+        let title = "é".repeat(MAX_TITLE_CHARS);
+        let body = "é".repeat(MAX_BODY_CHARS);
+
+        assert!(new_note(&title, &body).is_ok());
+    }
+
+    #[test]
+    fn shortest_title_with_empty_body_is_accepted() {
+        assert!(new_note("a", "").is_ok());
+    }
+
+    #[test]
+    fn blank_title_is_rejected() {
+        for title in ["", "  \n"] {
+            let error = new_note(title, "body").err();
+
+            assert_eq!(error, Some(ValidationError::Blank { field: "title" }));
+        }
+    }
+
+    #[test]
+    fn text_over_the_limit_is_rejected() {
+        let title = new_note(&"a".repeat(MAX_TITLE_CHARS + 1), "").err();
+        let body = new_note("a", &"a".repeat(MAX_BODY_CHARS + 1)).err();
+
+        assert_eq!(
+            title,
+            Some(ValidationError::TooLong {
+                field: "title",
+                max: 200
+            })
+        );
+        assert_eq!(
+            body,
+            Some(ValidationError::TooLong {
+                field: "body",
+                max: 2000
+            })
+        );
+    }
+
+    #[test]
+    fn nul_character_is_rejected() {
+        let error = new_note("a", "a\0b").err();
+
+        assert_eq!(error, Some(ValidationError::NulCharacter { field: "body" }));
+    }
+}

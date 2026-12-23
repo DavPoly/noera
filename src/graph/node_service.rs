@@ -1,0 +1,82 @@
+//! Saving and reading nodes.
+
+use std::sync::Arc;
+
+use pgvector::Vector;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use super::node_gateway::{self, NewChunk};
+use super::node_model::{NewNode, Node};
+use crate::common::errors::Error;
+use crate::retrieval::embedding::embedder::{Embedder, run_blocking};
+
+/// Operations on nodes.
+#[derive(Clone)]
+pub struct NodeService {
+    pool: PgPool,
+    embedder: Arc<dyn Embedder>,
+}
+
+impl NodeService {
+    /// Creates the service over a database and an embedding model.
+    #[must_use]
+    pub fn new(pool: PgPool, embedder: Arc<dyn Embedder>) -> Self {
+        Self { pool, embedder }
+    }
+
+    /// Embeds a node, then saves the node and its passage in one transaction.
+    ///
+    /// Nothing is saved when the embedding fails, or when `is_cancelled` says after the
+    /// writes that the caller gave up. The whole body is one passage.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownNodeType`], [`Error::Embedding`], [`Error::Cancelled`] or
+    /// [`Error::Database`].
+    pub async fn create(
+        &self,
+        node: NewNode,
+        is_cancelled: impl Fn() -> bool + Send,
+    ) -> Result<Node, Error> {
+        let known = node_gateway::list_node_types(&self.pool).await?;
+        if !known.iter().any(|name| name == node.node_type()) {
+            return Err(Error::UnknownNodeType {
+                known: known.join(", "),
+            });
+        }
+        let (title, body) = (node.title().to_owned(), node.body().to_owned());
+        let embedding = run_blocking(&self.embedder, move |model| {
+            model.embed_document(&title, &body)
+        })
+        .await?;
+
+        let mut transaction = self.pool.begin().await?;
+        let saved = node_gateway::insert_node(&mut transaction, &node).await?;
+        let chunk = NewChunk {
+            node_id: saved.id,
+            ordinal: 0,
+            content: node.body(),
+            embedding: Vector::from(embedding),
+            model: self.embedder.model_name(),
+        };
+        node_gateway::insert_chunk(&mut transaction, chunk).await?;
+        if is_cancelled() {
+            // Dropping the transaction rolls it back.
+            return Err(Error::Cancelled);
+        }
+        transaction.commit().await?;
+        Ok(saved)
+    }
+
+    /// Reads a whole node. A deleted node is returned with `deleted_at` set.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NodeNotFound`] or [`Error::Database`].
+    pub async fn get(&self, id: Uuid) -> Result<Node, Error> {
+        node_gateway::find_node(&self.pool, id)
+            .await?
+            .ok_or(Error::NodeNotFound)
+    }
+}

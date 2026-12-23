@@ -63,6 +63,9 @@ pub enum ValidationError {
         /// Name of the input.
         field: &'static str,
     },
+    /// A change that names no new value.
+    #[error("nothing to change; give `title`, `body` or both")]
+    NothingToChange,
     /// A number is outside its range.
     #[error("{field} must be between {min} and {max}")]
     OutOfRange {

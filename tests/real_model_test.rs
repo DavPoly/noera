@@ -3,6 +3,8 @@
 // A failed expectation is how a test fails.
 #![allow(clippy::unwrap_used)]
 
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 
 use noera::common::config::Config;
@@ -65,4 +67,53 @@ fn longest_note_is_embedded_and_text_over_the_token_limit_is_rejected() {
     ] {
         assert!(matches!(result, Err(EmbeddingError::TooLong { .. })));
     }
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+#[ignore = "downloads and runs the 1.5 GB model"]
+async fn setup_fails_when_the_model_cannot_embed_a_query(pool: PgPool) {
+    let cache = copy_model_cache_without_prompts();
+    let database: String = sqlx::query_scalar("SELECT current_database()")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let url = std::env::var("DATABASE_URL").unwrap();
+    let (server, _) = url.rsplit_once('/').unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_noera"))
+        .arg("setup")
+        .env("DATABASE_URL", format!("{server}/{database}"))
+        .env("HF_HOME", &cache)
+        // Nothing answers here, so the missing file cannot be downloaded.
+        .env("HF_ENDPOINT", "http://127.0.0.1:1")
+        .output()
+        .unwrap();
+
+    std::fs::remove_dir_all(&cache).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains("SearchQuery"), "{stderr}");
+}
+
+/// A cache beside the real one with every model file but the one that defines the prompts.
+fn copy_model_cache_without_prompts() -> PathBuf {
+    Config::from_env().unwrap().enter_model_cache_dir().unwrap();
+    let root = std::env::var_os("HF_HOME")
+        .map_or_else(|| fastembed::get_cache_dir().into(), PathBuf::from);
+    let root = std::fs::canonicalize(root).unwrap();
+    // Beside the real cache, so that the large files can be hard linked.
+    let cache = root.join(format!("noera-no-prompts-{}", std::process::id()));
+    let repository = "models--google--embeddinggemma-2";
+    let source = root.join(repository);
+    let revision = std::fs::read_to_string(source.join("refs/main")).unwrap();
+    let target = cache.join(repository);
+    std::fs::create_dir_all(target.join("refs")).unwrap();
+    std::fs::write(target.join("refs/main"), &revision).unwrap();
+    let snapshot = Path::new("snapshots").join(revision.trim());
+    std::fs::create_dir_all(target.join(&snapshot)).unwrap();
+    for file in ["config.json", "tokenizer.json", "model.safetensors"] {
+        let original = std::fs::canonicalize(source.join(&snapshot).join(file)).unwrap();
+        std::fs::hard_link(original, target.join(&snapshot).join(file)).unwrap();
+    }
+    cache
 }

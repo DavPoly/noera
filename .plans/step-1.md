@@ -3,14 +3,14 @@
 - Status: in-progress (pull request 1, split into 1a, 1b, 1c)
 - BASE (pull request 1): dab43eb23e701d481feaf590d7daef33a0de88f5
 - Pull request branches: feat/project-setup, feat/note-search,
-  feat/claude-connection, feat/safe-edits, feat/knowledge-graph,
+  feat/mcp-server, feat/safe-edits, feat/knowledge-graph,
   feat/hybrid-search, feat/profile, feat/search-context-and-guide
 - Subagent branches: feat/skeleton, chore/checks
 
 ## Goal
 
 A personal knowledge graph with hybrid retrieval (vector and word search),
-written in Rust, served to Claude over MCP (stdio), stored in Postgres with
+written in Rust, served to any MCP client (stdio), stored in Postgres with
 pgvector.
 
 ## Acceptance criteria

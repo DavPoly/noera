@@ -2,4 +2,5 @@
 
 pub mod common;
 pub mod graph;
+pub mod mcp;
 pub mod retrieval;

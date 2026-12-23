@@ -11,10 +11,13 @@ publish = false
 sqlx = { version = "0.9", default-features = false, features = [
     "runtime-tokio",
     "postgres",
+    "uuid",
+    "chrono",
     "migrate",
     "macros",
 ] }
 thiserror = "2"
+uuid = "1"
 
 [lints.rust]
 missing_docs = "warn"

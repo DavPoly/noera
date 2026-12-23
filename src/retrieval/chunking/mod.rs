@@ -152,6 +152,27 @@ mod tests {
     }
 
     #[test]
+    fn reads_front_matter_as_text_rather_than_a_heading() {
+        let body = "---\ntitle: Trip\n# comment\n---\n\n# Food\n\nRamen.";
+
+        assert_eq!(
+            contents(body, 1000),
+            ["---\ntitle: Trip\n# comment\n---", "# Food\n\nRamen."]
+        );
+        assert_eq!(paths(body), [vec![], vec!["Food".to_owned()]]);
+        for max_chars in 1..=40 {
+            assert_invariants(body, max_chars);
+        }
+    }
+
+    #[test]
+    fn keeps_a_heading_that_follows_a_rule() {
+        let body = "text\n\n---\n## Food\n\nRamen.\n\n---";
+
+        assert_eq!(paths(body), [vec![], vec!["Food".to_owned()]]);
+    }
+
+    #[test]
     fn ignores_headings_in_code_quotes_and_lists() {
         let body = "```\n# code\n```\n\n> # quote\n\n- # item";
 

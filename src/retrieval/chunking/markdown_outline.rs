@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 /// The text from one heading up to the next one.
 #[derive(Debug, Default)]
@@ -76,12 +76,28 @@ fn line_start(body: &str, position: usize) -> usize {
     }
 }
 
+/// The length of the front matter that opens `body`, or 0. Its closing line would otherwise turn
+/// the text above it into a heading. It is looked for only there: further down, `---` is a rule,
+/// and reading a metadata block would hide the headings after it.
+fn front_matter_len(body: &str) -> usize {
+    let mut events =
+        Parser::new_ext(body, Options::ENABLE_YAML_STYLE_METADATA_BLOCKS).into_offset_iter();
+    match events.next() {
+        Some((Event::Start(Tag::MetadataBlock(_)), range)) if range.start == 0 => range.end,
+        _ => 0,
+    }
+}
+
 /// Splits `body` into sections. Only headings outside block quotes and lists start one, as other
 /// headings do not structure the document.
 pub(super) fn outline(body: &str, max_title_chars: usize) -> Vec<Section> {
     let mut builder = OutlineBuilder::default();
     let mut depth = 0_usize;
-    for (event, range) in Parser::new(body).into_offset_iter() {
+    let text_start = front_matter_len(body);
+    let events = Parser::new(&body[text_start..])
+        .into_offset_iter()
+        .map(|(event, range)| (event, range.start + text_start..range.end + text_start));
+    for (event, range) in events {
         if depth == 0 && matches!(event, Event::Start(_) | Event::Rule) {
             let start = line_start(body, range.start);
             builder.end_block(start);

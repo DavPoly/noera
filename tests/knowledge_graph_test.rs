@@ -1,4 +1,4 @@
-//! Saving and reading nodes against a real Postgres.
+//! Saving, reading and searching nodes against a real Postgres.
 
 // A failed expectation is how a test fails.
 #![allow(clippy::unwrap_used)]
@@ -11,7 +11,10 @@ use noera::common::errors::{EmbeddingError, Error, describe_database_error};
 use noera::graph::node_model::{NewNode, Node};
 use noera::graph::node_service::NodeService;
 use noera::retrieval::embedding::embedder::Embedder;
+use noera::retrieval::search::search_model::{SearchHit, SearchRequest};
+use noera::retrieval::search::search_service::SearchService;
 use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
 use support::WordEmbedder;
 use uuid::Uuid;
 
@@ -42,9 +45,33 @@ async fn save(pool: &PgPool, title: &str, body: &str) -> Node {
         .unwrap()
 }
 
+async fn search(pool: &PgPool, query: &str, limit: u32) -> Vec<SearchHit> {
+    let request = SearchRequest::new(query.to_owned(), limit).unwrap();
+    SearchService::new(pool.clone(), Arc::new(WordEmbedder))
+        .search(request)
+        .await
+        .unwrap()
+}
+
 async fn row_count(pool: &PgPool) -> i64 {
     sqlx::query_scalar("SELECT (SELECT count(*) FROM nodes) + (SELECT count(*) FROM chunks)")
         .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// A pool to the same database whose queries use an index whenever one fits.
+async fn prefer_index_scans(pool: &PgPool) -> PgPool {
+    PgPoolOptions::new()
+        .after_connect(|connection, _| {
+            Box::pin(async move {
+                sqlx::raw_sql("SET enable_seqscan = off; SET enable_sort = off")
+                    .execute(connection)
+                    .await?;
+                Ok(())
+            })
+        })
+        .connect_with(pool.connect_options().as_ref().clone())
         .await
         .unwrap()
 }
@@ -112,6 +139,74 @@ async fn failed_passage_insert_rolls_back_the_node(pool: PgPool) {
 
     assert!(matches!(result, Err(Error::Database(_))));
     assert_eq!(row_count(&pool).await, 0);
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn search_ranks_the_closest_passage_first_up_to_the_limit(pool: PgPool) {
+    save(&pool, "Cake", "Lemon cake needs three eggs").await;
+    let boiler = save(&pool, "Boiler", "The boiler was serviced").await;
+    save(&pool, "Bike", "New brake pad before the trip").await;
+
+    let hits = search(&pool, "boiler serviced", 2).await;
+
+    assert_eq!(hits.len(), 2);
+    assert_eq!(
+        (hits[0].node_id, hits[0].passage.as_str()),
+        (boiler.id, boiler.body.as_str())
+    );
+    assert!(hits[0].score > hits[1].score);
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn search_of_an_empty_graph_finds_nothing(pool: PgPool) {
+    assert!(search(&pool, "anything", 5).await.is_empty());
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn search_skips_deleted_nodes(pool: PgPool) {
+    let saved = save(&pool, "Boiler", "Serviced").await;
+    sqlx::query("UPDATE nodes SET deleted_at = now() WHERE id = $1")
+        .bind(saved.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    assert!(search(&pool, "boiler", 5).await.is_empty());
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn search_skips_vectors_of_another_model(pool: PgPool) {
+    save(&pool, "Boiler", "Serviced").await;
+    sqlx::query("UPDATE chunks SET model = 'older-model'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    assert!(search(&pool, "boiler", 5).await.is_empty());
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn search_finds_a_live_node_behind_many_closer_filtered_ones(pool: PgPool) {
+    // More filtered rows than an approximate index returns candidates.
+    const FILTERED: usize = 300;
+    for number in 0..FILTERED {
+        // Distinct vectors, as an index merges equal ones.
+        save(&pool, "Boiler", &format!("boiler boiler number{number}")).await;
+    }
+    sqlx::query("UPDATE nodes SET deleted_at = now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let live = save(&pool, "Cake", "Lemon cake needs eggs, unlike a boiler").await;
+    // A table this small is otherwise scanned whole, which would hide an index.
+    let index_first = prefer_index_scans(&pool).await;
+
+    let hits = search(&index_first, "boiler", 5).await;
+
+    assert_eq!(
+        hits.iter().map(|hit| hit.node_id).collect::<Vec<_>>(),
+        [live.id]
+    );
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]

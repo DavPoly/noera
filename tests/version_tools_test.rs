@@ -98,8 +98,11 @@ async fn deleted_note_leaves_search_until_restored(pool: PgPool) {
     assert_eq!(deleted["revision"], 2);
     assert!(found_ids(&client, "boiler").await.is_empty());
     assert_ne!(read(&client, &id).await["deleted_at"], Value::Null);
+    let repeated = json!({ "id": id, "expected_revision": 2 });
+    let message = error_text(&call(&client, "delete_node", repeated).await);
+    assert!(message.contains("already deleted"), "{message}");
+    assert!(!message.contains("restore_node"), "{message}");
     for (tool, arguments) in [
-        ("delete_node", json!({ "id": id, "expected_revision": 2 })),
         (
             "update_node",
             json!({ "id": id, "expected_revision": 2, "title": "New" }),

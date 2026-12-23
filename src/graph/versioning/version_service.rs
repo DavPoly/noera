@@ -89,7 +89,7 @@ impl VersionService {
     /// # Errors
     ///
     /// Returns [`Error::NodeNotFound`], [`Error::RevisionConflict`],
-    /// [`Error::NodeDeleted`], [`Error::Cancelled`] or [`Error::Database`].
+    /// [`Error::NodeAlreadyDeleted`], [`Error::Cancelled`] or [`Error::Database`].
     pub async fn delete(
         &self,
         target: Target,
@@ -173,7 +173,12 @@ impl VersionService {
             .await?
             .ok_or(Error::NodeNotFound)?;
         let needs_deleted = matches!(change, Change::Restore);
-        check_state(&current, target.expected_revision, needs_deleted)?;
+        check_state(&current, target.expected_revision, needs_deleted).map_err(|error| {
+            match (error, &change) {
+                (Error::NodeDeleted, Change::Delete) => Error::NodeAlreadyDeleted,
+                (error, _) => error,
+            }
+        })?;
         version_gateway::archive_node(&mut transaction, target.id).await?;
         let saved = self.write(&mut transaction, target, change).await?;
         if is_cancelled() {

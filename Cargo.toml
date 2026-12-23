@@ -8,6 +8,10 @@ license = "MIT"
 publish = false
 
 [dependencies]
+sqlx = { version = "0.9", default-features = false, features = [
+    "runtime-tokio",
+    "postgres",
+] }
 thiserror = "2"
 
 [lints.rust]

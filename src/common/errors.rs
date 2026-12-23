@@ -20,3 +20,39 @@ pub enum ConfigError {
         source: std::io::Error,
     },
 }
+
+/// Describes a database failure without any query text, stored content or URL.
+#[must_use]
+pub fn describe_database_error(error: &sqlx::Error) -> String {
+    match error {
+        sqlx::Error::Database(database) => {
+            format!("SQLSTATE {}", database.code().unwrap_or("unknown".into()))
+        }
+        sqlx::Error::Io(source) => format!("connection failed: {}", source.kind()),
+        sqlx::Error::PoolTimedOut => "timed out waiting for a connection".to_owned(),
+        sqlx::Error::Configuration(_) => "DATABASE_URL is not a valid Postgres URL".to_owned(),
+        _ => "unexpected database failure".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn database_descriptions_leave_out_the_url_and_the_source_text() {
+        let secret = "postgres://noera:hunter2@localhost/private-content";
+
+        for error in [
+            sqlx::Error::Configuration(secret.into()),
+            sqlx::Error::Protocol(secret.to_owned()),
+            sqlx::Error::Io(std::io::Error::other(secret)),
+            sqlx::Error::ColumnNotFound(secret.to_owned()),
+        ] {
+            let description = describe_database_error(&error);
+
+            assert!(!description.contains("hunter2"), "{description}");
+            assert!(!description.contains("private"), "{description}");
+        }
+    }
+}

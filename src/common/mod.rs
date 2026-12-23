@@ -4,4 +4,4 @@ pub mod constants;
 pub mod errors;
 pub mod startup;
 
-pub use startup::config;
+pub use startup::{config, database};

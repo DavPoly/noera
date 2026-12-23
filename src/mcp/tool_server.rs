@@ -27,7 +27,7 @@ use crate::retrieval::search::search_service::SearchService;
 /// The MCP server of the knowledge graph.
 #[derive(Clone)]
 pub struct ToolServer {
-    nodes: NodeService,
+    pub(super) nodes: NodeService,
     pub(super) versions: VersionService,
     search: SearchService,
 }

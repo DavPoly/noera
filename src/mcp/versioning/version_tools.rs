@@ -1,18 +1,19 @@
-//! The tools that change nodes and read their history.
+//! The tools that change nodes, read their history and list them.
 
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::{tool, tool_router};
 use tokio_util::sync::CancellationToken;
 
 use super::version_constants::{
-    DELETE_NODE_DESCRIPTION, GET_HISTORY_DESCRIPTION, RESTORE_NODE_DESCRIPTION,
-    REVERT_NODE_DESCRIPTION, UPDATE_NODE_DESCRIPTION,
+    DELETE_NODE_DESCRIPTION, GET_HISTORY_DESCRIPTION, LIST_NODES_DESCRIPTION,
+    RESTORE_NODE_DESCRIPTION, REVERT_NODE_DESCRIPTION, UPDATE_NODE_DESCRIPTION,
 };
 use super::version_model::{
-    ChangeStateInput, GetHistoryInput, HistoryOutput, RevertNodeInput, UpdateNodeInput,
+    ChangeStateInput, GetHistoryInput, HistoryOutput, ListNodesInput, ListNodesOutput,
+    RevertNodeInput, UpdateNodeInput,
 };
 use crate::common::errors::Error;
-use crate::graph::node_model::Node;
+use crate::graph::node_model::{ListRequest, Node};
 use crate::graph::versioning::version_model::{NodeEdit, Target};
 use crate::mcp::tool_model::SavedNodeOutput;
 use crate::mcp::tool_server::{ToolServer, parse_id, report};
@@ -123,5 +124,25 @@ impl ToolServer {
             .await
             .map_err(|error| report("get_history", &error))?;
         Ok(Json(history.into()))
+    }
+
+    #[tool(
+        description = LIST_NODES_DESCRIPTION,
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_nodes(
+        &self,
+        Parameters(input): Parameters<ListNodesInput>,
+    ) -> Result<Json<ListNodesOutput>, String> {
+        let request = ListRequest::new(input.node_type, input.deleted, input.limit, input.offset)
+            .map_err(|error| report("list_nodes", &error.into()))?;
+        let nodes = self
+            .nodes
+            .list(request)
+            .await
+            .map_err(|error| report("list_nodes", &error))?;
+        Ok(Json(ListNodesOutput {
+            nodes: nodes.into_iter().map(Into::into).collect(),
+        }))
     }
 }

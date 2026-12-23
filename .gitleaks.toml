@@ -1,0 +1,3 @@
+# Secret scan settings for CI and the pre-commit hook: the default gitleaks rules.
+[extend]
+useDefault = true

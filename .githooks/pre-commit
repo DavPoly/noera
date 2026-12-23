@@ -1,0 +1,17 @@
+#!/bin/sh
+# Opt in once per clone: git config core.hooksPath .githooks
+#
+# Blocks a commit when staged changes hold a secret, or when the formatter or
+# linter fails. The secret scan reads what is staged; fmt and clippy read the
+# working tree. Needs cargo and gitleaks on PATH.
+set -eu
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+    echo "pre-commit: gitleaks is not installed, so staged changes cannot be scanned." >&2
+    echo "Install it from https://github.com/gitleaks/gitleaks/releases and retry." >&2
+    exit 1
+fi
+
+gitleaks git --pre-commit --staged --redact --no-banner --verbose .
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings

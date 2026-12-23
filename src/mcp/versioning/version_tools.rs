@@ -18,10 +18,13 @@ use crate::graph::versioning::version_model::{NodeEdit, Target};
 use crate::mcp::tool_model::SavedNodeOutput;
 use crate::mcp::tool_server::{ToolServer, parse_id, report};
 
-type ChangeResult = Result<Json<SavedNodeOutput>, String>;
+// The tools spell out their return type: the output schema is read from it.
 
 /// Logs the outcome of a change by id and turns it into the tool's answer.
-fn changed(tool: &'static str, result: Result<Node, Error>) -> ChangeResult {
+fn changed(
+    tool: &'static str,
+    result: Result<Node, Error>,
+) -> Result<Json<SavedNodeOutput>, String> {
     let node = result.map_err(|error| report(tool, &error))?;
     tracing::info!(node_id = %node.id, revision = node.revision, tool, "node changed");
     Ok(Json(node.into()))
@@ -44,7 +47,7 @@ impl ToolServer {
         &self,
         Parameters(input): Parameters<UpdateNodeInput>,
         cancellation: CancellationToken,
-    ) -> ChangeResult {
+    ) -> Result<Json<SavedNodeOutput>, String> {
         let target = target("update_node", &input.id, input.expected_revision)?;
         let edit = NodeEdit::new(input.title, input.body)
             .map_err(|error| report("update_node", &error.into()))?;
@@ -63,7 +66,7 @@ impl ToolServer {
         &self,
         Parameters(input): Parameters<ChangeStateInput>,
         cancellation: CancellationToken,
-    ) -> ChangeResult {
+    ) -> Result<Json<SavedNodeOutput>, String> {
         let target = target("delete_node", &input.id, input.expected_revision)?;
         let result = self
             .versions
@@ -80,7 +83,7 @@ impl ToolServer {
         &self,
         Parameters(input): Parameters<ChangeStateInput>,
         cancellation: CancellationToken,
-    ) -> ChangeResult {
+    ) -> Result<Json<SavedNodeOutput>, String> {
         let target = target("restore_node", &input.id, input.expected_revision)?;
         let result = self
             .versions
@@ -97,7 +100,7 @@ impl ToolServer {
         &self,
         Parameters(input): Parameters<RevertNodeInput>,
         cancellation: CancellationToken,
-    ) -> ChangeResult {
+    ) -> Result<Json<SavedNodeOutput>, String> {
         let target = target("revert_node", &input.id, input.expected_revision)?;
         let result = self
             .versions

@@ -5,66 +5,13 @@
 
 mod support;
 
-use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use noera::common::errors::EmbeddingError;
-use noera::mcp::tool_server::ToolServer;
-use noera::retrieval::embedding::embedder::Embedder;
-use rmcp::model::{CallToolRequest, CallToolRequestParams, CallToolResult, ClientRequest};
-use rmcp::service::{PeerRequestOptions, RoleClient, RunningService};
-use rmcp::{ServiceExt, object};
-use serde_json::Value;
+use rmcp::model::{CallToolRequest, CallToolRequestParams, ClientRequest};
+use rmcp::object;
+use rmcp::service::PeerRequestOptions;
 use sqlx::PgPool;
-use support::WordEmbedder;
-
-type Client = RunningService<RoleClient, ()>;
-
-/// Says when it was asked to embed a document, then waits until it is released.
-struct HeldEmbedder {
-    started: mpsc::Sender<()>,
-    release: Mutex<mpsc::Receiver<()>>,
-}
-
-impl Embedder for HeldEmbedder {
-    fn model_name(&self) -> &'static str {
-        "held-test-model"
-    }
-
-    fn embed_document(&self, title: &str, body: &str) -> Result<Vec<f32>, EmbeddingError> {
-        self.started.send(()).unwrap();
-        self.release.lock().unwrap().recv().unwrap();
-        WordEmbedder.embed_document(title, body)
-    }
-
-    fn embed_query(&self, query: &str) -> Result<Vec<f32>, EmbeddingError> {
-        WordEmbedder.embed_query(query)
-    }
-}
-
-async fn connect(pool: PgPool) -> Client {
-    connect_with(pool, Arc::new(WordEmbedder)).await
-}
-
-async fn connect_with(pool: PgPool, embedder: Arc<dyn Embedder>) -> Client {
-    let (server_side, client_side) = tokio::io::duplex(64 * 1024);
-    let server = ToolServer::new(pool, embedder);
-    tokio::spawn(async move { server.serve(server_side).await.unwrap().waiting().await });
-    ().serve(client_side).await.unwrap()
-}
-
-async fn call(client: &Client, tool: &'static str, arguments: Value) -> CallToolResult {
-    let Value::Object(arguments) = arguments else {
-        return CallToolResult::default();
-    };
-    let request = CallToolRequestParams::new(tool).with_arguments(arguments);
-    client.call_tool(request).await.unwrap()
-}
-
-fn output(result: CallToolResult) -> Value {
-    assert_ne!(result.is_error, Some(true), "{:?}", result.content);
-    result.structured_content.unwrap()
-}
+use support::mcp_client::{HeldEmbedder, call, connect, connect_with, output};
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn saved_note_is_found_and_read(pool: PgPool) {
@@ -123,13 +70,8 @@ async fn every_tool_publishes_a_description_and_schemas(pool: PgPool) {
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn cancelled_save_is_not_stored(pool: PgPool) {
-    let (started, has_started) = mpsc::channel();
-    let (release, released) = mpsc::channel();
-    let embedder = HeldEmbedder {
-        started,
-        release: Mutex::new(released),
-    };
-    let client = connect_with(pool.clone(), Arc::new(embedder)).await;
+    let (embedder, has_started, release) = HeldEmbedder::new();
+    let client = connect_with(pool.clone(), embedder).await;
     let arguments = object!({ "title": "Boiler", "body": "Serviced" });
     let request = ClientRequest::CallToolRequest(CallToolRequest::new(
         CallToolRequestParams::new("create_node").with_arguments(arguments),

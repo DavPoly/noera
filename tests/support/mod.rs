@@ -1,5 +1,9 @@
 //! A deterministic stand-in for the embedding model.
 
+// Not every test crate uses every helper.
+#[allow(dead_code)]
+pub mod mcp_client;
+
 use noera::common::errors::EmbeddingError;
 use noera::retrieval::embedding::embedder::Embedder;
 

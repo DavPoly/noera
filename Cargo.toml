@@ -11,6 +11,8 @@ publish = false
 sqlx = { version = "0.9", default-features = false, features = [
     "runtime-tokio",
     "postgres",
+    "migrate",
+    "macros",
 ] }
 thiserror = "2"
 

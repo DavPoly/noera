@@ -5,7 +5,7 @@
 
 mod support;
 
-use std::sync::Arc;
+use std::sync::{Arc, Barrier};
 
 use noera::common::database::MIGRATOR;
 use noera::common::errors::{EmbeddingError, Error};
@@ -31,6 +31,50 @@ impl Embedder for FailingEmbedder {
     fn embed_query(&self, _query: &str) -> Result<Vec<f32>, EmbeddingError> {
         self.embed_document("", "")
     }
+}
+
+/// Holds every caller until all of them are embedding, so their changes collide.
+struct BarrierEmbedder(Barrier);
+
+impl Embedder for BarrierEmbedder {
+    fn model_name(&self) -> &'static str {
+        "barrier-test-model"
+    }
+
+    fn embed_document(&self, title: &str, body: &str) -> Result<Vec<f32>, EmbeddingError> {
+        self.0.wait();
+        WordEmbedder.embed_document(title, body)
+    }
+
+    fn embed_query(&self, query: &str) -> Result<Vec<f32>, EmbeddingError> {
+        WordEmbedder.embed_query(query)
+    }
+}
+
+/// Stops its caller once when embedding starts and once more until it is released.
+struct PausedEmbedder(Barrier);
+
+impl Embedder for PausedEmbedder {
+    fn model_name(&self) -> &'static str {
+        "paused-test-model"
+    }
+
+    fn embed_document(&self, title: &str, body: &str) -> Result<Vec<f32>, EmbeddingError> {
+        self.0.wait();
+        self.0.wait();
+        WordEmbedder.embed_document(title, body)
+    }
+
+    fn embed_query(&self, query: &str) -> Result<Vec<f32>, EmbeddingError> {
+        WordEmbedder.embed_query(query)
+    }
+}
+
+async fn meet(embedder: &Arc<PausedEmbedder>) {
+    let embedder = Arc::clone(embedder);
+    tokio::task::spawn_blocking(move || embedder.0.wait())
+        .await
+        .unwrap();
 }
 
 async fn kept_bodies(pool: &PgPool) -> Vec<String> {
@@ -131,6 +175,58 @@ async fn cancelled_changes_save_nothing(pool: PgPool) {
 
     assert!(matches!(updated, Err(Error::Cancelled)));
     assert_eq!(stored(&pool).await, before);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn one_of_several_changes_from_the_same_revision_wins(pool: PgPool) {
+    const CHANGES: usize = 4;
+    let node = save(&pool).await;
+    let embedder = Arc::new(BarrierEmbedder(Barrier::new(CHANGES)));
+    let service = VersionService::new(pool.clone(), embedder);
+    let target = first_revision(&node);
+
+    let changes: Vec<_> = (0..CHANGES)
+        .map(|_| {
+            let service = service.clone();
+            tokio::spawn(async move { service.update(target, new_body(), || false).await })
+        })
+        .collect();
+    let mut saved = 0;
+    let mut refused = 0;
+    for change in changes {
+        match change.await.unwrap() {
+            Ok(_) => saved += 1,
+            Err(Error::RevisionConflict { current: 2 }) => refused += 1,
+            Err(_) => {}
+        }
+    }
+
+    assert_eq!((saved, refused), (1, CHANGES - 1));
+    let (revision, _, _, _, versions) = stored(&pool).await;
+    assert_eq!((revision, versions), (2, 1));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn change_that_lands_while_another_embeds_wins(pool: PgPool) {
+    let node = save(&pool).await;
+    let embedder = Arc::new(PausedEmbedder(Barrier::new(2)));
+    let slow = VersionService::new(pool.clone(), embedder.clone());
+    let quick = VersionService::new(pool.clone(), Arc::new(WordEmbedder));
+    let target = first_revision(&node);
+    let pending = tokio::spawn(async move { slow.update(target, new_body(), || false).await });
+    meet(&embedder).await;
+
+    let edit = NodeEdit::new(None, Some("Quick".to_owned())).unwrap();
+    quick.update(target, edit, || false).await.unwrap();
+    meet(&embedder).await;
+
+    let result = pending.await.unwrap();
+    assert!(matches!(
+        result,
+        Err(Error::RevisionConflict { current: 2 })
+    ));
+    let (revision, body, _, _, versions) = stored(&pool).await;
+    assert_eq!((revision, body.as_str(), versions), (2, "Quick", 1));
 }
 
 #[sqlx::test(migrations = false)]

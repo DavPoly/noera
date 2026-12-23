@@ -153,3 +153,8 @@ Files: T4 owns `Cargo.toml`, `Cargo.lock`, `src/retrieval/mod.rs` and
 - Model cache defaults to `~/.cache/noera`.
 - Pull request 1 split in three, merged in order; 1b and 1c open after
   the one before is merged.
+- A repeated delete says the node is already deleted and does not suggest
+  restoring it.
+- YAML front matter is read as metadata only at the start of a note.
+- `list_nodes` refuses an unknown type; `revert_node` accepts only an earlier
+  revision.

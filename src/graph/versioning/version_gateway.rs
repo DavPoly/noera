@@ -3,7 +3,7 @@
 //! A change locks the node, archives the current row, then rewrites it, all in one
 //! transaction.
 
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::version_model::{Version, VersionSummary};
@@ -66,13 +66,23 @@ pub async fn rewrite_node(
     .await
 }
 
+/// A read-only transaction in which every query sees the database as the first one did.
+///
+/// # Errors
+///
+/// Returns an error when the transaction cannot be started.
+pub async fn begin_snapshot(pool: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    pool.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .await
+}
+
 /// The newest versions of a node, the current one first. Empty when there is no such node.
 ///
 /// # Errors
 ///
 /// Returns an error when the query fails.
 pub async fn list_versions(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     id: Uuid,
     limit: u32,
 ) -> Result<Vec<VersionSummary>, sqlx::Error> {
@@ -85,7 +95,7 @@ pub async fn list_versions(
     )
     .bind(id)
     .bind(i64::from(limit))
-    .fetch_all(pool)
+    .fetch_all(connection)
     .await
 }
 
@@ -95,7 +105,7 @@ pub async fn list_versions(
 ///
 /// Returns an error when the query fails.
 pub async fn find_version(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     id: Uuid,
     revision: i32,
 ) -> Result<Option<Version>, sqlx::Error> {
@@ -109,6 +119,6 @@ pub async fn find_version(
     )
     .bind(id)
     .bind(revision)
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await
 }

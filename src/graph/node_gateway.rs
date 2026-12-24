@@ -75,6 +75,22 @@ pub async fn insert_chunk(
     Ok(())
 }
 
+/// Removes every passage of a node, ahead of writing new ones.
+///
+/// # Errors
+///
+/// Returns an error when the delete fails.
+pub async fn delete_chunks(
+    connection: &mut PgConnection,
+    node_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM chunks WHERE node_id = $1")
+        .bind(node_id)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
 /// The node with this id, including a deleted one.
 ///
 /// # Errors

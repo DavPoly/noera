@@ -68,7 +68,7 @@ impl VersionService {
         let earlier = version_gateway::find_version(&self.pool, target.id, revision)
             .await?
             .ok_or(Error::RevisionNotFound)?;
-        self.rewrite(target, (earlier.title, earlier.body), is_cancelled)
+        self.rewrite(target, (earlier.summary.title, earlier.body), is_cancelled)
             .await
     }
 

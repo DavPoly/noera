@@ -81,16 +81,11 @@ pub struct VersionSummaryOutput {
 /// One version with its body.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct VersionOutput {
-    /// Version number.
-    pub revision: i32,
-    /// Title at that revision.
-    pub title: String,
+    /// Everything but the body.
+    #[serde(flatten)]
+    pub summary: VersionSummaryOutput,
     /// Full text at that revision.
     pub body: String,
-    /// When that revision was made (RFC 3339, UTC).
-    pub updated_at: String,
-    /// Whether the node was deleted at that revision.
-    pub deleted: bool,
 }
 
 impl From<VersionSummary> for VersionSummaryOutput {
@@ -107,11 +102,8 @@ impl From<VersionSummary> for VersionSummaryOutput {
 impl From<Version> for VersionOutput {
     fn from(version: Version) -> Self {
         Self {
-            revision: version.revision,
-            title: version.title,
+            summary: version.summary.into(),
             body: version.body,
-            updated_at: version.updated_at.to_rfc3339(),
-            deleted: version.deleted,
         }
     }
 }

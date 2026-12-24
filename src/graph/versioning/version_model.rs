@@ -61,16 +61,11 @@ pub struct VersionSummary {
 /// One version of a node with its body.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Version {
-    /// Version number.
-    pub revision: i32,
-    /// Title at that revision.
-    pub title: String,
+    /// Everything but the body.
+    #[sqlx(flatten)]
+    pub summary: VersionSummary,
     /// Full text at that revision.
     pub body: String,
-    /// When that revision was made.
-    pub updated_at: DateTime<Utc>,
-    /// Whether the node was deleted at that revision.
-    pub deleted: bool,
 }
 
 /// What a node was over time.

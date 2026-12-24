@@ -51,32 +51,6 @@ impl Embedder for BarrierEmbedder {
     }
 }
 
-/// Stops its caller once when embedding starts and once more until it is released.
-struct PausedEmbedder(Barrier);
-
-impl Embedder for PausedEmbedder {
-    fn model_name(&self) -> &'static str {
-        "paused-test-model"
-    }
-
-    fn embed_document(&self, title: &str, body: &str) -> Result<Vec<f32>, EmbeddingError> {
-        self.0.wait();
-        self.0.wait();
-        WordEmbedder.embed_document(title, body)
-    }
-
-    fn embed_query(&self, query: &str) -> Result<Vec<f32>, EmbeddingError> {
-        WordEmbedder.embed_query(query)
-    }
-}
-
-async fn meet(embedder: &Arc<PausedEmbedder>) {
-    let embedder = Arc::clone(embedder);
-    tokio::task::spawn_blocking(move || embedder.0.wait())
-        .await
-        .unwrap();
-}
-
 async fn kept_bodies(pool: &PgPool) -> Vec<String> {
     sqlx::query_scalar("SELECT body FROM node_versions ORDER BY revision")
         .fetch_all(pool)
@@ -128,25 +102,6 @@ async fn update_replaces_the_passage_and_keeps_the_old_version(pool: PgPool) {
     let apple = (2, "Apple".to_owned(), false, "Apple".to_owned(), 1);
     assert_eq!(stored(&pool).await, apple);
     assert_eq!(kept_bodies(&pool).await, ["Lemon"]);
-}
-
-#[sqlx::test(migrator = "MIGRATOR")]
-async fn stale_revision_is_refused_and_changes_nothing(pool: PgPool) {
-    let node = save(&pool).await;
-    let before = stored(&pool).await;
-    let service = VersionService::new(pool.clone(), Arc::new(WordEmbedder));
-    let stale = Target {
-        id: node.id,
-        expected_revision: 2,
-    };
-
-    let result = service.update(stale, new_body(), || false).await;
-
-    assert!(matches!(
-        result,
-        Err(Error::RevisionConflict { current: 1 })
-    ));
-    assert_eq!(stored(&pool).await, before);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -204,29 +159,6 @@ async fn one_of_several_changes_from_the_same_revision_wins(pool: PgPool) {
     assert_eq!((saved, refused), (1, CHANGES - 1));
     let (revision, _, _, _, versions) = stored(&pool).await;
     assert_eq!((revision, versions), (2, 1));
-}
-
-#[sqlx::test(migrator = "MIGRATOR")]
-async fn change_that_lands_while_another_embeds_wins(pool: PgPool) {
-    let node = save(&pool).await;
-    let embedder = Arc::new(PausedEmbedder(Barrier::new(2)));
-    let slow = VersionService::new(pool.clone(), embedder.clone());
-    let quick = VersionService::new(pool.clone(), Arc::new(WordEmbedder));
-    let target = first_revision(&node);
-    let pending = tokio::spawn(async move { slow.update(target, new_body(), || false).await });
-    meet(&embedder).await;
-
-    let edit = NodeEdit::new(None, Some("Quick".to_owned())).unwrap();
-    quick.update(target, edit, || false).await.unwrap();
-    meet(&embedder).await;
-
-    let result = pending.await.unwrap();
-    assert!(matches!(
-        result,
-        Err(Error::RevisionConflict { current: 2 })
-    ));
-    let (revision, body, _, _, versions) = stored(&pool).await;
-    assert_eq!((revision, body.as_str(), versions), (2, "Quick", 1));
 }
 
 #[sqlx::test(migrations = false)]

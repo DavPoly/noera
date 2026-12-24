@@ -88,7 +88,7 @@ impl VersionService {
         let earlier = version_gateway::find_version(&self.pool, target.id, revision)
             .await?
             .ok_or(Error::RevisionNotFound)?;
-        self.rewrite(target, (earlier.title, earlier.body), is_cancelled)
+        self.rewrite(target, (earlier.summary.title, earlier.body), is_cancelled)
             .await
     }
 
@@ -120,23 +120,27 @@ impl VersionService {
         self.commit(target, Change::Restore, is_cancelled).await
     }
 
-    /// The versions of a node, deleted or not, with the body of `revision` when named.
+    /// The versions of a node, deleted or not, with the body of `revision` when named,
+    /// both as of the same moment.
     ///
     /// # Errors
     ///
     /// Returns [`Error::NodeNotFound`], [`Error::RevisionNotFound`] or
     /// [`Error::Database`].
     pub async fn history(&self, id: Uuid, revision: Option<i32>) -> Result<History, Error> {
-        let versions = version_gateway::list_versions(&self.pool, id, MAX_HISTORY_VERSIONS).await?;
+        let mut snapshot = version_gateway::begin_snapshot(&self.pool).await?;
+        let versions =
+            version_gateway::list_versions(&mut snapshot, id, MAX_HISTORY_VERSIONS).await?;
         let current_revision = versions.first().ok_or(Error::NodeNotFound)?.revision;
         let version = match revision {
             Some(revision) => Some(
-                version_gateway::find_version(&self.pool, id, revision)
+                version_gateway::find_version(&mut *snapshot, id, revision)
                     .await?
                     .ok_or(Error::RevisionNotFound)?,
             ),
             None => None,
         };
+        snapshot.commit().await?;
         Ok(History {
             current_revision,
             versions,

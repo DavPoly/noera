@@ -85,23 +85,25 @@ mod tests {
 
     #[test]
     fn edit_without_values_is_rejected() {
-        let error = NodeEdit::new(None, None).err();
+        let error: Option<ValidationError> = NodeEdit::new(None, None).err();
 
         assert_eq!(error, Some(ValidationError::NothingToChange));
     }
 
     #[test]
     fn blank_title_is_rejected() {
-        let error = NodeEdit::new(Some(" ".to_owned()), None).err();
+        let error: Option<ValidationError> = NodeEdit::new(Some(" ".to_owned()), None).err();
 
         assert_eq!(error, Some(ValidationError::Blank { field: "title" }));
     }
 
     #[test]
     fn value_left_out_is_kept() {
-        let edit = NodeEdit::new(None, Some(String::new())).ok();
+        let edit: Option<NodeEdit> = NodeEdit::new(None, Some(String::new())).ok();
 
-        let changed = edit.map(|edit| edit.apply("Old".to_owned(), "Body".to_owned()));
+        let changed: Option<(String, String)> = edit.map(|edit: NodeEdit| -> (String, String) {
+            edit.apply("Old".to_owned(), "Body".to_owned())
+        });
 
         assert_eq!(changed, Some(("Old".to_owned(), String::new())));
     }

@@ -27,22 +27,27 @@ impl Embedder for WordEmbedder {
 }
 
 fn word_vector(text: &str) -> Vec<f32> {
-    let mut vector = vec![0.0_f32; DIMENSIONS];
-    let lowercase = text.to_lowercase();
+    let mut vector: Vec<f32> = vec![0.0_f32; DIMENSIONS];
+    let lowercase: String = text.to_lowercase();
     for word in lowercase
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
+        .split(|c: char| -> bool { !c.is_alphanumeric() })
+        .filter(|word: &&str| -> bool { !word.is_empty() })
     {
-        let slot = word.bytes().fold(0_usize, |hash, byte| {
-            (hash * 31 + usize::from(byte)) % DIMENSIONS
-        });
+        let slot: usize = word
+            .bytes()
+            .fold(0_usize, |hash: usize, byte: u8| -> usize {
+                (hash * 31 + usize::from(byte)) % DIMENSIONS
+            });
         vector[slot] += 1.0;
     }
-    let length = vector
+    let length: f32 = vector
         .iter()
-        .map(|value| value * value)
+        .map(|value: &f32| -> f32 { value * value })
         .sum::<f32>()
         .sqrt()
         .max(1.0);
-    vector.iter().map(|value| value / length).collect()
+    vector
+        .iter()
+        .map(|value: &f32| -> f32 { value / length })
+        .collect()
 }

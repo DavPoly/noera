@@ -75,8 +75,9 @@ mod tests {
 
     #[test]
     fn blank_or_long_query_is_rejected() {
-        let blank = SearchRequest::new("   ".to_owned(), 5).err();
-        let long = SearchRequest::new("a".repeat(MAX_QUERY_CHARS + 1), 5).err();
+        let blank: Option<ValidationError> = SearchRequest::new("   ".to_owned(), 5).err();
+        let long: Option<ValidationError> =
+            SearchRequest::new("a".repeat(MAX_QUERY_CHARS + 1), 5).err();
 
         assert_eq!(blank, Some(ValidationError::Blank { field: "query" }));
         assert_eq!(
@@ -90,7 +91,7 @@ mod tests {
 
     #[test]
     fn query_with_a_nul_character_is_rejected() {
-        let error = SearchRequest::new("a\0b".to_owned(), 5).err();
+        let error: Option<ValidationError> = SearchRequest::new("a\0b".to_owned(), 5).err();
 
         assert_eq!(
             error,
@@ -101,7 +102,7 @@ mod tests {
     #[test]
     fn limit_outside_the_range_is_rejected() {
         for limit in [0, MAX_RESULT_LIMIT + 1] {
-            let error = SearchRequest::new("a".to_owned(), limit).err();
+            let error: Option<ValidationError> = SearchRequest::new("a".to_owned(), limit).err();
 
             assert!(matches!(error, Some(ValidationError::OutOfRange { .. })));
         }

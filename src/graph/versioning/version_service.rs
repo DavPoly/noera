@@ -3,12 +3,12 @@
 use std::sync::Arc;
 
 use pgvector::Vector;
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::version_constants::MAX_HISTORY_VERSIONS;
 use super::version_gateway;
-use super::version_model::{History, NodeEdit, Target};
+use super::version_model::{History, NodeEdit, Target, Version, VersionSummary};
 use crate::common::errors::Error;
 use crate::graph::node_gateway::{self, NewChunk};
 use crate::graph::node_model::Node;
@@ -64,8 +64,8 @@ impl VersionService {
         edit: NodeEdit,
         is_cancelled: impl Fn() -> bool + Send,
     ) -> Result<Node, Error> {
-        let current = self.live_node(target).await?;
-        let (title, body) = edit.apply(current.title, current.body);
+        let current: Node = self.live_node(target).await?;
+        let (title, body): (String, String) = edit.apply(current.title, current.body);
         self.rewrite(target, (title, body), is_cancelled).await
     }
 
@@ -85,7 +85,7 @@ impl VersionService {
         if revision >= target.expected_revision {
             return Err(Error::RevisionNotFound);
         }
-        let earlier = version_gateway::find_version(&self.pool, target.id, revision)
+        let earlier: Version = version_gateway::find_version(&self.pool, target.id, revision)
             .await?
             .ok_or(Error::RevisionNotFound)?;
         self.rewrite(target, (earlier.summary.title, earlier.body), is_cancelled)
@@ -128,11 +128,12 @@ impl VersionService {
     /// Returns [`Error::NodeNotFound`], [`Error::RevisionNotFound`] or
     /// [`Error::Database`].
     pub async fn history(&self, id: Uuid, revision: Option<i32>) -> Result<History, Error> {
-        let mut snapshot = version_gateway::begin_snapshot(&self.pool).await?;
-        let versions =
+        let mut snapshot: Transaction<'static, Postgres> =
+            version_gateway::begin_snapshot(&self.pool).await?;
+        let versions: Vec<VersionSummary> =
             version_gateway::list_versions(&mut snapshot, id, MAX_HISTORY_VERSIONS).await?;
-        let current_revision = versions.first().ok_or(Error::NodeNotFound)?.revision;
-        let version = match revision {
+        let current_revision: i32 = versions.first().ok_or(Error::NodeNotFound)?.revision;
+        let version: Option<Version> = match revision {
             Some(revision) => Some(
                 version_gateway::find_version(&mut *snapshot, id, revision)
                     .await?
@@ -150,7 +151,7 @@ impl VersionService {
 
     /// The node, provided it can be rewritten; refuses early, before any embedding.
     async fn live_node(&self, target: Target) -> Result<Node, Error> {
-        let node = node_gateway::find_node(&self.pool, target.id)
+        let node: Node = node_gateway::find_node(&self.pool, target.id)
             .await?
             .ok_or(Error::NodeNotFound)?;
         check_state(&node, target.expected_revision, RequiredState::Live)?;
@@ -163,7 +164,7 @@ impl VersionService {
         (title, body): (String, String),
         is_cancelled: impl Fn() -> bool + Send,
     ) -> Result<Node, Error> {
-        let embedding = embed_document(&self.embedder, title.clone(), body.clone()).await?;
+        let embedding: Vector = embed_document(&self.embedder, title.clone(), body.clone()).await?;
         let change = Change::Rewrite {
             title,
             body,
@@ -180,8 +181,8 @@ impl VersionService {
         change: Change,
         is_cancelled: impl Fn() -> bool + Send,
     ) -> Result<Node, Error> {
-        let mut transaction = self.pool.begin().await?;
-        let current = version_gateway::lock_node(&mut transaction, target.id)
+        let mut transaction: Transaction<Postgres> = self.pool.begin().await?;
+        let current: Node = version_gateway::lock_node(&mut transaction, target.id)
             .await?
             .ok_or(Error::NodeNotFound)?;
         let required = match change {
@@ -195,7 +196,7 @@ impl VersionService {
             }
         })?;
         version_gateway::archive_node(&mut transaction, target.id).await?;
-        let saved = self.write(&mut transaction, target, change).await?;
+        let saved: Node = self.write(&mut transaction, target, change).await?;
         if is_cancelled() {
             // Dropping the transaction rolls it back.
             return Err(Error::Cancelled);
@@ -223,9 +224,10 @@ impl VersionService {
                 embedding,
             } => (title, body, embedding),
         };
-        let saved = version_gateway::rewrite_node(connection, target.id, &title, &body).await?;
+        let saved: Node =
+            version_gateway::rewrite_node(connection, target.id, &title, &body).await?;
         node_gateway::delete_chunks(connection, target.id).await?;
-        let chunk = NewChunk {
+        let chunk: NewChunk = NewChunk {
             node_id: target.id,
             ordinal: 0,
             content: &body,

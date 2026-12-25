@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use tokio::task::JoinError;
+
 use crate::common::errors::EmbeddingError;
 
 /// Turns text into unit-length vectors of 768 numbers.
@@ -41,18 +43,20 @@ pub async fn run_blocking<F>(
 where
     F: FnOnce(&dyn Embedder) -> Result<Vec<f32>, EmbeddingError> + Send + 'static,
 {
-    let embedder = Arc::clone(embedder);
-    tokio::task::spawn_blocking(move || call(embedder.as_ref()))
-        .await
-        .map_err(|error| {
-            // The panic message is left out, as it could quote the text.
-            let reason = if error.is_panic() {
-                "the model crashed"
-            } else {
-                "the embedding task was cancelled"
-            };
-            EmbeddingError::Model(reason.to_owned())
-        })?
+    let embedder: Arc<dyn Embedder> = Arc::clone(embedder);
+    tokio::task::spawn_blocking(move || -> Result<Vec<f32>, EmbeddingError> {
+        call(embedder.as_ref())
+    })
+    .await
+    .map_err(|error: JoinError| -> EmbeddingError {
+        // The panic message is left out, as it could quote the text.
+        let reason: &str = if error.is_panic() {
+            "the model crashed"
+        } else {
+            "the embedding task was cancelled"
+        };
+        EmbeddingError::Model(reason.to_owned())
+    })?
 }
 
 #[cfg(test)]
@@ -80,7 +84,13 @@ mod tests {
         let embedder: Arc<dyn Embedder> = Arc::new(UnusedEmbedder);
 
         // Unwinds like a panic, without printing a message.
-        let result = run_blocking(&embedder, |_| std::panic::resume_unwind(Box::new(()))).await;
+        let result: Result<Vec<f32>, EmbeddingError> = run_blocking(
+            &embedder,
+            |_: &dyn Embedder| -> Result<Vec<f32>, EmbeddingError> {
+                std::panic::resume_unwind(Box::new(()))
+            },
+        )
+        .await;
 
         assert!(matches!(result, Err(EmbeddingError::Model(reason)) if reason.contains("crash")));
     }

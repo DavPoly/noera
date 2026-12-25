@@ -3,12 +3,12 @@
 use std::sync::Arc;
 
 use pgvector::Vector;
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::node_gateway::{self, NewChunk};
 use super::node_model::{NewNode, Node};
-use crate::common::errors::Error;
+use crate::common::errors::{EmbeddingError, Error};
 use crate::retrieval::embedding::embedder::{Embedder, run_blocking};
 
 /// Vector of a whole node, which is its one passage.
@@ -17,8 +17,13 @@ pub(super) async fn embed_document(
     title: String,
     body: String,
 ) -> Result<Vector, Error> {
-    let embedding =
-        run_blocking(embedder, move |model| model.embed_document(&title, &body)).await?;
+    let embedding: Vec<f32> = run_blocking(
+        embedder,
+        move |model: &dyn Embedder| -> Result<Vec<f32>, EmbeddingError> {
+            model.embed_document(&title, &body)
+        },
+    )
+    .await?;
     Ok(Vector::from(embedding))
 }
 
@@ -50,18 +55,21 @@ impl NodeService {
         node: NewNode,
         is_cancelled: impl Fn() -> bool + Send,
     ) -> Result<Node, Error> {
-        let known = node_gateway::list_node_types(&self.pool).await?;
-        if !known.iter().any(|name| name == node.node_type()) {
+        let known: Vec<String> = node_gateway::list_node_types(&self.pool).await?;
+        if !known
+            .iter()
+            .any(|name: &String| -> bool { name == node.node_type() })
+        {
             return Err(Error::UnknownNodeType {
                 known: known.join(", "),
             });
         }
-        let (title, body) = (node.title().to_owned(), node.body().to_owned());
-        let embedding = embed_document(&self.embedder, title, body).await?;
+        let (title, body): (String, String) = (node.title().to_owned(), node.body().to_owned());
+        let embedding: Vector = embed_document(&self.embedder, title, body).await?;
 
-        let mut transaction = self.pool.begin().await?;
-        let saved = node_gateway::insert_node(&mut transaction, &node).await?;
-        let chunk = NewChunk {
+        let mut transaction: Transaction<Postgres> = self.pool.begin().await?;
+        let saved: Node = node_gateway::insert_node(&mut transaction, &node).await?;
+        let chunk: NewChunk = NewChunk {
             node_id: saved.id,
             ordinal: 0,
             content: node.body(),

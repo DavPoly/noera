@@ -5,22 +5,29 @@
 
 mod support;
 
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
-use rmcp::model::{CallToolRequest, CallToolRequestParams, ClientRequest};
+use rmcp::model::{
+    CallToolRequest, CallToolRequestParams, CallToolResult, ClientRequest, JsonObject, Tool,
+    ToolAnnotations,
+};
 use rmcp::object;
-use rmcp::service::PeerRequestOptions;
+use rmcp::service::{PeerRequestOptions, RequestHandle, RoleClient};
+use serde_json::Value;
 use sqlx::PgPool;
-use support::mcp_client::{HeldEmbedder, call, connect, connect_with, output};
+use support::mcp_client::{Client, HeldEmbedder, call, connect, connect_with, output};
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn saved_note_is_found_and_read(pool: PgPool) {
-    let client = connect(pool).await;
-    let note = object!({ "title": "Boiler", "body": "The boiler was serviced in March" });
+    let client: Client = connect(pool).await;
+    let note: JsonObject =
+        object!({ "title": "Boiler", "body": "The boiler was serviced in March" });
 
-    let created = output(call(&client, "create_node", note.into()).await);
-    let found = output(call(&client, "search", object!({ "query": "boiler" }).into()).await);
-    let read = output(
+    let created: Value = output(call(&client, "create_node", note.into()).await);
+    let found: Value = output(call(&client, "search", object!({ "query": "boiler" }).into()).await);
+    let read: Value = output(
         call(
             &client,
             "get_node",
@@ -39,14 +46,14 @@ async fn saved_note_is_found_and_read(pool: PgPool) {
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn broken_limits_are_reported_as_tool_errors(pool: PgPool) {
-    let client = connect(pool).await;
+    let client: Client = connect(pool).await;
 
     for (tool, arguments) in [
         ("create_node", object!({ "title": " ", "body": "" })),
         ("search", object!({ "query": "boiler", "limit": 21 })),
         ("get_node", object!({ "id": "not-a-uuid" })),
     ] {
-        let result = call(&client, tool, arguments.into()).await;
+        let result: CallToolResult = call(&client, tool, arguments.into()).await;
 
         assert_eq!(result.is_error, Some(true), "{tool}");
     }
@@ -54,11 +61,14 @@ async fn broken_limits_are_reported_as_tool_errors(pool: PgPool) {
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn every_tool_publishes_a_description_and_schemas(pool: PgPool) {
-    let client = connect(pool).await;
+    let client: Client = connect(pool).await;
 
-    let tools = client.list_all_tools().await.unwrap();
+    let tools: Vec<Tool> = client.list_all_tools().await.unwrap();
 
-    let mut names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
+    let mut names: Vec<&str> = tools
+        .iter()
+        .map(|tool: &Tool| -> &str { tool.name.as_ref() })
+        .collect();
     names.sort_unstable();
     assert_eq!(
         names,
@@ -75,35 +85,42 @@ async fn every_tool_publishes_a_description_and_schemas(pool: PgPool) {
     );
     let mut destructive: Vec<&str> = tools
         .iter()
-        .filter(|tool| {
-            let hint = tool.annotations.as_ref().and_then(|a| a.destructive_hint);
-            tool.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(false)
+        .filter(|tool: &&Tool| -> bool {
+            let hint: Option<bool> = tool
+                .annotations
+                .as_ref()
+                .and_then(|a: &ToolAnnotations| -> Option<bool> { a.destructive_hint });
+            tool.annotations
+                .as_ref()
+                .and_then(|a: &ToolAnnotations| -> Option<bool> { a.read_only_hint })
+                == Some(false)
                 && hint == Some(true)
         })
-        .map(|tool| tool.name.as_ref())
+        .map(|tool: &Tool| -> &str { tool.name.as_ref() })
         .collect();
     destructive.sort_unstable();
     assert_eq!(destructive, ["delete_node", "revert_node", "update_node"]);
     assert!(
-        tools
-            .iter()
-            .all(|tool| tool.description.is_some() && tool.output_schema.is_some())
+        tools.iter().all(|tool: &Tool| -> bool {
+            tool.description.is_some() && tool.output_schema.is_some()
+        })
     );
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn cancelled_save_is_not_stored(pool: PgPool) {
-    let (embedder, has_started, release) = HeldEmbedder::new();
-    let client = connect_with(pool.clone(), embedder).await;
-    let arguments = object!({ "title": "Boiler", "body": "Serviced" });
-    let request = ClientRequest::CallToolRequest(CallToolRequest::new(
+    let (embedder, has_started, release): (Arc<HeldEmbedder>, Receiver<()>, Sender<()>) =
+        HeldEmbedder::new();
+    let client: Client = connect_with(pool.clone(), embedder).await;
+    let arguments: JsonObject = object!({ "title": "Boiler", "body": "Serviced" });
+    let request: ClientRequest = ClientRequest::CallToolRequest(CallToolRequest::new(
         CallToolRequestParams::new("create_node").with_arguments(arguments),
     ));
-    let handle = client
+    let handle: RequestHandle<RoleClient> = client
         .send_cancellable_request(request, PeerRequestOptions::no_options())
         .await
         .unwrap();
-    tokio::task::spawn_blocking(move || has_started.recv().unwrap())
+    tokio::task::spawn_blocking(move || -> () { has_started.recv().unwrap() })
         .await
         .unwrap();
 

@@ -9,6 +9,12 @@ or inside a type, and drop a turbofish that an annotation makes redundant.
 Exceptions, where the type cannot be written: closure and `impl Trait` values, macro internals,
 and `for`, `match` and `if let` patterns.
 
+## Dependencies
+
+Use an established library for substantial problems: parsing formats, cryptography, dates, protocols,
+database access. Do not add one for a small check that a few clear lines or the standard library can
+do, even if it is already in the dependency tree. Details: `.github/code-quality.md`, section 11.
+
 ## Pull requests
 
 Start every description with `## Goal`, `## Acceptance criteria` and `## Out of scope`, as in

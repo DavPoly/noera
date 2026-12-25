@@ -53,13 +53,13 @@ Example: {\"id\": \"3f2b8c1e-5d4a-4b7e-9c1f-0a2b3c4d5e6f\", \"revision\": 1}";
 /// Description of `list_nodes`.
 pub const LIST_NODES_DESCRIPTION: &str = "List saved nodes, the latest change first, without \
 their bodies. Use `search` to find nodes by meaning; use this to browse them or to find \
-deleted ones. Input, all optional: `type` (only nodes of that type), `deleted` (default \
-false; true lists only deleted nodes). Returns `nodes`, at most 500, each with `id`, `type`, \
-`title`, `revision`, `updated_at` and `deleted_at` (null for a live node); times are RFC 3339 \
-in UTC. Also returns `total`, the number of nodes that match `type` and `deleted`. When \
-`total` exceeds the number returned, the older nodes are not listed; `search` finds the live \
-ones. Changes nothing. Fails when the type is unknown or too long, or the database is \
-unreachable. Example: {\"deleted\": true}";
+deleted ones. Input, all optional: `type` (only nodes of that type, see `list_types`), \
+`deleted` (default false; true lists only deleted nodes). Returns `nodes`, at most 500, each \
+with `id`, `type`, `title`, `revision`, `updated_at` and `deleted_at` (null for a live node); \
+times are RFC 3339 in UTC. Also returns `total`, the number of nodes that match `type` and \
+`deleted`. When `total` exceeds the number returned, the older nodes are not listed; `search` \
+finds the live ones. Changes nothing. Fails when the type is unknown or too long, or the \
+database is unreachable. Example: {\"deleted\": true}";
 
 #[cfg(test)]
 mod tests {

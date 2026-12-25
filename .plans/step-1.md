@@ -160,6 +160,19 @@ Files: T4 owns `Cargo.toml`, `Cargo.lock`, `src/retrieval/mod.rs` and
 `src/retrieval/chunking/`. T3 owns `build.rs`, `migrations/`, the rest of
 `src/` and `tests/`.
 
+## Pull request 3: interfaces
+
+Part 3a: categories that notes can be saved under. No new migration. It ships
+as two pull requests, merged in order: `feat/type-storage` (storage and rules),
+then `feat/type-tools` (`define_type` and `list_types`).
+
+- `define_type {name, description}` returns name and description. `name` is
+  lowercase snake_case starting with a letter, 1 to 50 characters;
+  `description` is 1 to 500 characters after trimming. An existing name is
+  refused.
+- `list_types {}` returns `types` (name, description), ordered by name.
+- An unknown type in `create_node` or `list_nodes` names `list_types`.
+
 ## Decisions log
 
 - Commit author is the GitHub no-reply address.
@@ -173,6 +186,7 @@ Files: T4 owns `Cargo.toml`, `Cargo.lock`, `src/retrieval/mod.rs` and
 - YAML front matter is read as metadata only at the start of a note.
 - `list_nodes` refuses an unknown type; `revert_node` accepts only an earlier
   revision.
+- Pull requests after pull request 2 are kept to about 400 changed lines.
 
 ## Later
 

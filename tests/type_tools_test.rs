@@ -5,6 +5,7 @@
 
 mod support;
 
+use rmcp::model::Tool;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use support::mcp_client::{Client, call, connect, error_text, output};
@@ -46,4 +47,18 @@ async fn refused_definitions_are_reported_as_tool_errors(pool: PgPool) {
 
         assert!(message.contains(expected), "{message}");
     }
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn published_schema_holds_the_type_name_pattern(pool: PgPool) {
+    let client: Client = connect(pool).await;
+
+    let tools: Vec<Tool> = client.list_all_tools().await.unwrap();
+
+    let pattern: Option<&Value> = tools
+        .iter()
+        .find(|tool: &&Tool| -> bool { tool.name == "define_type" })
+        .and_then(|tool: &Tool| -> Option<&Value> { tool.input_schema.get("properties") })
+        .map(|properties: &Value| -> &Value { &properties["name"]["pattern"] });
+    assert_eq!(pattern, Some(&json!("^[a-z][a-z0-9_]{0,49}$")));
 }

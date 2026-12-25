@@ -13,8 +13,11 @@ use noera::graph::node_service::NodeService;
 use noera::retrieval::embedding::embedder::Embedder;
 use noera::retrieval::search::search_model::{SearchHit, SearchRequest};
 use noera::retrieval::search::search_service::SearchService;
-use sqlx::PgPool;
+use sqlx::pool::PoolConnectionMetadata;
 use sqlx::postgres::PgPoolOptions;
+use sqlx::{PgConnection, PgPool};
+use std::future::Future;
+use std::pin::Pin;
 use support::WordEmbedder;
 use uuid::Uuid;
 
@@ -29,7 +32,7 @@ impl Embedder for FixedEmbedder {
     fn embed_document(&self, _title: &str, _body: &str) -> Result<Vec<f32>, EmbeddingError> {
         self.0
             .clone()
-            .map_err(|reason| EmbeddingError::Model(reason.to_owned()))
+            .map_err(|reason: &str| -> EmbeddingError { EmbeddingError::Model(reason.to_owned()) })
     }
 
     fn embed_query(&self, _query: &str) -> Result<Vec<f32>, EmbeddingError> {
@@ -38,15 +41,15 @@ impl Embedder for FixedEmbedder {
 }
 
 async fn save(pool: &PgPool, title: &str, body: &str) -> Node {
-    let node = NewNode::new("note".to_owned(), title.to_owned(), body.to_owned()).unwrap();
+    let node: NewNode = NewNode::new("note".to_owned(), title.to_owned(), body.to_owned()).unwrap();
     NodeService::new(pool.clone(), Arc::new(WordEmbedder))
-        .create(node, || false)
+        .create(node, || -> bool { false })
         .await
         .unwrap()
 }
 
 async fn search(pool: &PgPool, query: &str, limit: u32) -> Vec<SearchHit> {
-    let request = SearchRequest::new(query.to_owned(), limit).unwrap();
+    let request: SearchRequest = SearchRequest::new(query.to_owned(), limit).unwrap();
     SearchService::new(pool.clone(), Arc::new(WordEmbedder))
         .search(request)
         .await
@@ -63,14 +66,18 @@ async fn row_count(pool: &PgPool) -> i64 {
 /// A pool to the same database whose queries use an index whenever one fits.
 async fn prefer_index_scans(pool: &PgPool) -> PgPool {
     PgPoolOptions::new()
-        .after_connect(|connection, _| {
-            Box::pin(async move {
-                sqlx::raw_sql("SET enable_seqscan = off; SET enable_sort = off")
-                    .execute(connection)
-                    .await?;
-                Ok(())
-            })
-        })
+        .after_connect(
+            |connection: &mut PgConnection,
+             _: PoolConnectionMetadata|
+             -> Pin<Box<dyn Future<Output = Result<(), sqlx::Error>> + Send + '_>> {
+                Box::pin(async move {
+                    sqlx::raw_sql("SET enable_seqscan = off; SET enable_sort = off")
+                        .execute(connection)
+                        .await?;
+                    Ok(())
+                })
+            },
+        )
         .connect_with(pool.connect_options().as_ref().clone())
         .await
         .unwrap()
@@ -78,9 +85,9 @@ async fn prefer_index_scans(pool: &PgPool) -> PgPool {
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn saved_node_is_read_back_whole(pool: PgPool) {
-    let saved = save(&pool, "Boiler", "Serviced in March").await;
+    let saved: Node = save(&pool, "Boiler", "Serviced in March").await;
 
-    let read = NodeService::new(pool, Arc::new(WordEmbedder))
+    let read: Node = NodeService::new(pool, Arc::new(WordEmbedder))
         .get(saved.id)
         .await
         .unwrap();
@@ -99,7 +106,7 @@ async fn saved_node_is_read_back_whole(pool: PgPool) {
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn unknown_id_is_not_found(pool: PgPool) {
-    let result = NodeService::new(pool, Arc::new(WordEmbedder))
+    let result: Result<Node, Error> = NodeService::new(pool, Arc::new(WordEmbedder))
         .get(Uuid::nil())
         .await;
 
@@ -108,10 +115,11 @@ async fn unknown_id_is_not_found(pool: PgPool) {
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn unknown_type_saves_nothing(pool: PgPool) {
-    let node = NewNode::new("recipe".to_owned(), "Cake".to_owned(), String::new()).unwrap();
+    let node: NewNode =
+        NewNode::new("recipe".to_owned(), "Cake".to_owned(), String::new()).unwrap();
 
-    let result = NodeService::new(pool.clone(), Arc::new(WordEmbedder))
-        .create(node, || false)
+    let result: Result<Node, Error> = NodeService::new(pool.clone(), Arc::new(WordEmbedder))
+        .create(node, || -> bool { false })
         .await;
 
     assert!(matches!(result, Err(Error::UnknownNodeType { known }) if known == "note"));
@@ -120,10 +128,11 @@ async fn unknown_type_saves_nothing(pool: PgPool) {
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn failed_embedding_saves_nothing(pool: PgPool) {
-    let node = NewNode::new("note".to_owned(), "Cake".to_owned(), String::new()).unwrap();
-    let service = NodeService::new(pool.clone(), Arc::new(FixedEmbedder(Err("no model"))));
+    let node: NewNode = NewNode::new("note".to_owned(), "Cake".to_owned(), String::new()).unwrap();
+    let service: NodeService =
+        NodeService::new(pool.clone(), Arc::new(FixedEmbedder(Err("no model"))));
 
-    let result = service.create(node, || false).await;
+    let result: Result<Node, Error> = service.create(node, || -> bool { false }).await;
 
     assert!(matches!(result, Err(Error::Embedding(_))));
     assert_eq!(row_count(&pool).await, 0);
@@ -131,11 +140,12 @@ async fn failed_embedding_saves_nothing(pool: PgPool) {
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn failed_passage_insert_rolls_back_the_node(pool: PgPool) {
-    let node = NewNode::new("note".to_owned(), "Cake".to_owned(), String::new()).unwrap();
+    let node: NewNode = NewNode::new("note".to_owned(), "Cake".to_owned(), String::new()).unwrap();
     // The column only takes vectors of 768 numbers.
-    let service = NodeService::new(pool.clone(), Arc::new(FixedEmbedder(Ok(vec![1.0]))));
+    let service: NodeService =
+        NodeService::new(pool.clone(), Arc::new(FixedEmbedder(Ok(vec![1.0]))));
 
-    let result = service.create(node, || false).await;
+    let result: Result<Node, Error> = service.create(node, || -> bool { false }).await;
 
     assert!(matches!(result, Err(Error::Database(_))));
     assert_eq!(row_count(&pool).await, 0);
@@ -144,10 +154,10 @@ async fn failed_passage_insert_rolls_back_the_node(pool: PgPool) {
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn search_ranks_the_closest_passage_first_up_to_the_limit(pool: PgPool) {
     save(&pool, "Cake", "Lemon cake needs three eggs").await;
-    let boiler = save(&pool, "Boiler", "The boiler was serviced").await;
+    let boiler: Node = save(&pool, "Boiler", "The boiler was serviced").await;
     save(&pool, "Bike", "New brake pad before the trip").await;
 
-    let hits = search(&pool, "boiler serviced", 2).await;
+    let hits: Vec<SearchHit> = search(&pool, "boiler serviced", 2).await;
 
     assert_eq!(hits.len(), 2);
     assert_eq!(
@@ -164,7 +174,7 @@ async fn search_of_an_empty_graph_finds_nothing(pool: PgPool) {
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn search_skips_deleted_nodes(pool: PgPool) {
-    let saved = save(&pool, "Boiler", "Serviced").await;
+    let saved: Node = save(&pool, "Boiler", "Serviced").await;
     sqlx::query("UPDATE nodes SET deleted_at = now() WHERE id = $1")
         .bind(saved.id)
         .execute(&pool)
@@ -197,14 +207,16 @@ async fn search_finds_a_live_node_behind_many_closer_filtered_ones(pool: PgPool)
         .execute(&pool)
         .await
         .unwrap();
-    let live = save(&pool, "Cake", "Lemon cake needs eggs, unlike a boiler").await;
+    let live: Node = save(&pool, "Cake", "Lemon cake needs eggs, unlike a boiler").await;
     // A table this small is otherwise scanned whole, which would hide an index.
-    let index_first = prefer_index_scans(&pool).await;
+    let index_first: PgPool = prefer_index_scans(&pool).await;
 
-    let hits = search(&index_first, "boiler", 5).await;
+    let hits: Vec<SearchHit> = search(&index_first, "boiler", 5).await;
 
     assert_eq!(
-        hits.iter().map(|hit| hit.node_id).collect::<Vec<_>>(),
+        hits.iter()
+            .map(|hit: &SearchHit| -> Uuid { hit.node_id })
+            .collect::<Vec<Uuid>>(),
         [live.id]
     );
 }
@@ -212,7 +224,7 @@ async fn search_finds_a_live_node_behind_many_closer_filtered_ones(pool: PgPool)
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn database_error_description_leaves_out_stored_text(pool: PgPool) {
     // Postgres quotes the value it rejects in its message.
-    let error = sqlx::query("SELECT CAST($1 AS uuid)")
+    let error: sqlx::Error = sqlx::query("SELECT CAST($1 AS uuid)")
         .bind("private-content")
         .execute(&pool)
         .await

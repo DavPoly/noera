@@ -3,7 +3,7 @@
 use std::env;
 use std::path::PathBuf;
 
-use tokenizers::{EncodeOptions, Override, Tokenizer};
+use tokenizers::{EncodeOptions, Encoding, Override, Tokenizer};
 
 use super::embedding_constants::{HUGGING_FACE_HOME_VARIABLE, MODEL_REPOSITORY, TOKENIZER_FILE};
 use crate::common::errors::EmbeddingError;
@@ -18,15 +18,21 @@ impl TokenCounter {
     ///
     /// Returns [`EmbeddingError::Model`] when the file is missing or unreadable.
     pub fn from_cache() -> Result<Self, EmbeddingError> {
-        let directory = env::var_os(HUGGING_FACE_HOME_VARIABLE)
-            .map_or_else(|| PathBuf::from(fastembed::get_cache_dir()), PathBuf::from);
-        let path = hf_hub::Cache::new(directory)
+        let directory: PathBuf = env::var_os(HUGGING_FACE_HOME_VARIABLE).map_or_else(
+            || -> PathBuf { PathBuf::from(fastembed::get_cache_dir()) },
+            PathBuf::from,
+        );
+        let path: PathBuf = hf_hub::Cache::new(directory)
             .model(MODEL_REPOSITORY.to_owned())
             .get(TOKENIZER_FILE)
-            .ok_or_else(|| EmbeddingError::Model("the tokenizer is not cached".to_owned()))?;
-        tokenizers::from_file(path)
-            .map(Self)
-            .map_err(|error| EmbeddingError::Model(format!("cannot read the tokenizer: {error}")))
+            .ok_or_else(|| -> EmbeddingError {
+                EmbeddingError::Model("the tokenizer is not cached".to_owned())
+            })?;
+        tokenizers::from_file(path).map(Self).map_err(
+            |error: tokenizers::Error| -> EmbeddingError {
+                EmbeddingError::Model(format!("cannot read the tokenizer: {error}"))
+            },
+        )
     }
 
     /// Checks that a text has at most `max` tokens.
@@ -36,17 +42,19 @@ impl TokenCounter {
     /// Returns [`EmbeddingError::TooLong`] when it has more, and
     /// [`EmbeddingError::Model`] when the text cannot be split.
     pub fn ensure_fits(&self, text: &str, max: usize) -> Result<(), EmbeddingError> {
-        let mut options = EncodeOptions::default();
+        let mut options: EncodeOptions = EncodeOptions::default();
         options.truncation = Override::Off;
         options.padding = Override::Off;
-        let tokens = self
+        let tokens: usize = self
             .0
             .encode(vec![text], &options)
             .wait()
             // The library's message could quote the text, so it is left out.
-            .map_err(|_| EmbeddingError::Model("cannot split the text into tokens".to_owned()))?
+            .map_err(|_: tokenizers::Error| -> EmbeddingError {
+                EmbeddingError::Model("cannot split the text into tokens".to_owned())
+            })?
             .first()
-            .map_or(0, |encoding| encoding.ids().len());
+            .map_or(0, |encoding: &Encoding| -> usize { encoding.ids().len() });
         within_limit(tokens, max)
     }
 }

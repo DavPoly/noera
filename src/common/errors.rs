@@ -148,7 +148,7 @@ mod tests {
 
     #[test]
     fn database_descriptions_leave_out_the_url_and_the_source_text() {
-        let secret = "postgres://noera:hunter2@localhost/private-content";
+        let secret: &str = "postgres://noera:hunter2@localhost/private-content";
 
         for error in [
             sqlx::Error::Configuration(secret.into()),
@@ -156,7 +156,7 @@ mod tests {
             sqlx::Error::Io(std::io::Error::other(secret)),
             sqlx::Error::ColumnNotFound(secret.to_owned()),
         ] {
-            let description = describe_database_error(&error);
+            let description: String = describe_database_error(&error);
 
             assert!(!description.contains("hunter2"), "{description}");
             assert!(!description.contains("private"), "{description}");

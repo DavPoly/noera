@@ -34,7 +34,7 @@ pub fn split_markdown(body: &str, max_chars: usize) -> Vec<Passage> {
     }
     let splitter: MarkdownSplitter<Characters> = MarkdownSplitter::new(max_chars);
     let mut passages: Vec<Passage> = Vec::new();
-    for section in outline(body, max_chars) {
+    for section in outline(body) {
         for content in cut(&splitter, &body[section.range], max_chars) {
             let heading_path: Vec<String> = section.heading_path.clone();
             passages.push(Passage {
@@ -334,17 +334,6 @@ mod tests {
     #[test]
     fn returns_nothing_when_no_character_is_allowed() {
         assert!(split_markdown("text", 0).is_empty());
-    }
-
-    #[test]
-    fn cuts_a_heading_title_to_the_limit() {
-        let passages: Vec<Passage> = split_markdown("# abcdefgh", 4);
-
-        assert!(
-            passages
-                .iter()
-                .all(|passage: &Passage| -> bool { passage.heading_path == ["abcd"] })
-        );
     }
 
     #[test]

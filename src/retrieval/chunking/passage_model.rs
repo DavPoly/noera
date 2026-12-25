@@ -4,7 +4,7 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Passage {
     /// Titles of the enclosing headings and of the passage's own heading, outermost first.
-    /// Empty before the first heading. A title longer than the passage limit is cut to it.
+    /// Empty before the first heading.
     pub heading_path: Vec<String>,
     /// Source text of the body, the heading line included.
     pub content: String,

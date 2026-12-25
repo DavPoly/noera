@@ -2,58 +2,13 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, HeadingLevel, OffsetIter, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 /// The text from one heading up to the next one.
 #[derive(Debug, Default)]
 pub(super) struct Section {
     pub(super) heading_path: Vec<String>,
     pub(super) range: Range<usize>,
-}
-
-#[derive(Default)]
-struct OutlineBuilder {
-    sections: Vec<Section>,
-    current: Section,
-    open_headings: Vec<(HeadingLevel, String)>,
-    title: Option<String>,
-}
-
-impl OutlineBuilder {
-    fn start_section(&mut self, start: usize) {
-        self.current.range.end = start;
-        let next: Section = Section {
-            range: start..start,
-            ..Section::default()
-        };
-        self.sections
-            .push(std::mem::replace(&mut self.current, next));
-    }
-
-    fn end_heading(&mut self, level: HeadingLevel, max_title_chars: usize) {
-        let title: String = self.title.take().unwrap_or_default();
-        let title: String = title.trim().chars().take(max_title_chars).collect();
-        self.open_headings
-            .retain(|(open_level, _): &(HeadingLevel, String)| -> bool { *open_level < level });
-        self.open_headings.push((level, title));
-        self.current.heading_path = self
-            .open_headings
-            .iter()
-            .filter(|(_, title): &&(HeadingLevel, String)| -> bool { !title.is_empty() })
-            .map(|(_, title): &(HeadingLevel, String)| -> String { title.clone() })
-            .collect();
-    }
-
-    fn add_title_text(&mut self, event: &Event) {
-        let Some(title): Option<&mut String> = self.title.as_mut() else {
-            return;
-        };
-        match event {
-            Event::Text(text) | Event::Code(text) => title.push_str(text),
-            Event::SoftBreak | Event::HardBreak => title.push(' '),
-            _ => {}
-        }
-    }
 }
 
 /// Moves a position back over the indentation of its line.
@@ -66,13 +21,13 @@ pub(super) fn line_start(body: &str, position: usize) -> usize {
     }
 }
 
-/// The length of the front matter that opens `body`, or 0. Its closing line would otherwise turn
-/// the text above it into a heading. It is looked for only there: further down, `---` is a rule,
-/// and reading a metadata block would hide the headings after it.
+/// The length of the front matter that opens `body`, or 0. It is parsed apart from the rest,
+/// as reading metadata blocks further down would hide the headings between two `---` rules.
 fn front_matter_len(body: &str) -> usize {
-    let mut events: OffsetIter =
-        Parser::new_ext(body, Options::ENABLE_YAML_STYLE_METADATA_BLOCKS).into_offset_iter();
-    match events.next() {
+    match Parser::new_ext(body, Options::ENABLE_YAML_STYLE_METADATA_BLOCKS)
+        .into_offset_iter()
+        .next()
+    {
         Some((Event::Start(Tag::MetadataBlock(_)), range)) if range.start == 0 => range.end,
         _ => 0,
     }
@@ -80,31 +35,49 @@ fn front_matter_len(body: &str) -> usize {
 
 /// Splits `body` into sections. Only headings outside block quotes and lists start one, as other
 /// headings do not structure the document.
-pub(super) fn outline(body: &str, max_title_chars: usize) -> Vec<Section> {
-    let mut builder: OutlineBuilder = OutlineBuilder::default();
-    let mut depth: usize = 0_usize;
+pub(super) fn outline(body: &str) -> Vec<Section> {
     let text_start: usize = front_matter_len(body);
-    let events = Parser::new(&body[text_start..]).into_offset_iter().map(
-        |(event, range): (Event, Range<usize>)| -> (Event, Range<usize>) {
-            (event, range.start + text_start..range.end + text_start)
-        },
-    );
-    for (event, range) in events {
-        if depth == 0 && matches!(event, Event::Start(Tag::Heading { .. })) {
-            builder.start_section(line_start(body, range.start));
-            builder.title = Some(String::new());
-        }
+    let mut sections: Vec<Section> = Vec::new();
+    let mut current: Section = Section::default();
+    let mut headings: Vec<(HeadingLevel, String)> = Vec::new();
+    // Gathers all text since the last heading began, so it is that heading's title when it ends.
+    let mut title: String = String::new();
+    let mut depth: usize = 0;
+    for (event, range) in Parser::new(&body[text_start..]).into_offset_iter() {
         match event {
-            Event::Start(_) => depth += 1,
+            Event::Start(tag) => {
+                if depth == 0 && matches!(tag, Tag::Heading { .. }) {
+                    let start: usize = line_start(body, text_start + range.start);
+                    current.range.end = start;
+                    sections.push(std::mem::take(&mut current));
+                    current.range.start = start;
+                    title.clear();
+                }
+                depth += 1;
+            }
             Event::End(tag) => {
-                depth = depth.saturating_sub(1);
+                depth -= 1;
                 if let (0, TagEnd::Heading(level)) = (depth, tag) {
-                    builder.end_heading(level, max_title_chars);
+                    headings.retain(|(open, _): &(HeadingLevel, String)| -> bool { *open < level });
+                    headings.push((level, title.trim().to_owned()));
+                    current.heading_path = heading_path(&headings);
                 }
             }
-            _ => builder.add_title_text(&event),
+            Event::Text(text) | Event::Code(text) => title.push_str(&text),
+            Event::SoftBreak | Event::HardBreak => title.push(' '),
+            _ => {}
         }
     }
-    builder.start_section(body.len());
-    builder.sections
+    current.range.end = body.len();
+    sections.push(current);
+    sections
+}
+
+/// The titles of the open headings, outermost first, without the empty ones.
+fn heading_path(headings: &[(HeadingLevel, String)]) -> Vec<String> {
+    headings
+        .iter()
+        .map(|(_, title): &(HeadingLevel, String)| -> String { title.clone() })
+        .filter(|title: &String| -> bool { !title.is_empty() })
+        .collect()
 }

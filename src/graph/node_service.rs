@@ -101,8 +101,11 @@ impl NodeService {
     }
 
     async fn check_type(&self, node_type: &str) -> Result<(), Error> {
-        let known = node_gateway::list_node_types(&self.pool).await?;
-        if known.iter().any(|name| name == node_type) {
+        let known: Vec<String> = node_gateway::list_node_types(&self.pool).await?;
+        if known
+            .iter()
+            .any(|name: &String| -> bool { name == node_type })
+        {
             Ok(())
         } else {
             Err(Error::UnknownNodeType {

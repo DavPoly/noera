@@ -231,10 +231,10 @@ async fn history_is_cut_at_the_version_limit(pool: PgPool) {
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn list_filters_by_state_and_type_and_pages(pool: PgPool) {
-    let client = connect(pool).await;
-    let first = create(&client, "First", "").await;
-    let second = create(&client, "Second", "").await;
-    let third = create(&client, "Third", "").await;
+    let client: Client = connect(pool).await;
+    let first: Value = create(&client, "First", "").await;
+    let second: Value = create(&client, "Second", "").await;
+    let third: Value = create(&client, "Third", "").await;
     output(
         call(
             &client,
@@ -243,7 +243,7 @@ async fn list_filters_by_state_and_type_and_pages(pool: PgPool) {
         )
         .await,
     );
-    let edit = json!({ "id": first, "expected_revision": 1, "body": "changed" });
+    let edit: Value = json!({ "id": first, "expected_revision": 1, "body": "changed" });
     output(call(&client, "update_node", edit).await);
 
     for (arguments, expected) in [
@@ -253,12 +253,12 @@ async fn list_filters_by_state_and_type_and_pages(pool: PgPool) {
         (json!({ "offset": 2 }), vec![]),
         (json!({ "deleted": true }), vec![&second]),
     ] {
-        let listed = output(call(&client, "list_nodes", arguments.clone()).await);
+        let listed: Value = output(call(&client, "list_nodes", arguments.clone()).await);
         let ids: Vec<&Value> = listed["nodes"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|node| &node["id"])
+            .map(|node: &Value| -> &Value { &node["id"] })
             .collect();
         assert_eq!(ids, expected, "{arguments}");
     }

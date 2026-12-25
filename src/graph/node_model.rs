@@ -87,6 +87,67 @@ impl NewNode {
     }
 }
 
+/// A listing that passed validation.
+#[derive(Debug, Clone)]
+pub struct ListRequest {
+    node_type: Option<String>,
+    deleted: bool,
+}
+
+impl ListRequest {
+    /// Checks the limits of a listing. `deleted` picks the deleted nodes instead of the
+    /// live ones.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ValidationError`] when the type cannot be a type name.
+    pub fn new(node_type: Option<String>, deleted: bool) -> Result<Self, ValidationError> {
+        if let Some(node_type) = &node_type {
+            check_text("type", node_type, MAX_TITLE_CHARS)?;
+        }
+        Ok(Self { node_type, deleted })
+    }
+
+    /// The only type wanted, or `None` for all.
+    #[must_use]
+    pub fn node_type(&self) -> Option<&str> {
+        self.node_type.as_deref()
+    }
+
+    /// Whether the deleted nodes are wanted.
+    #[must_use]
+    pub fn deleted(&self) -> bool {
+        self.deleted
+    }
+}
+
+/// A node as listed, without its body.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct NodeSummary {
+    /// Identifier.
+    pub id: Uuid,
+    /// Name of the node type.
+    pub node_type: String,
+    /// Short name of the node.
+    pub title: String,
+    /// Version number.
+    pub revision: i32,
+    /// When the node last changed.
+    pub updated_at: DateTime<Utc>,
+    /// When the node was deleted, if it was.
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+/// The result of a listing.
+#[derive(Debug, Clone)]
+pub struct NodeList {
+    /// The matching nodes, the latest change first, at most
+    /// [`MAX_LISTED_NODES`](super::node_constants::MAX_LISTED_NODES).
+    pub nodes: Vec<NodeSummary>,
+    /// How many nodes match, including those left out.
+    pub total: i64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -77,6 +77,7 @@ async fn every_tool_publishes_a_description_and_schemas(pool: PgPool) {
             "delete_node",
             "get_history",
             "get_node",
+            "list_nodes",
             "restore_node",
             "revert_node",
             "search",

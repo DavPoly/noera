@@ -1,9 +1,11 @@
-//! Inputs and outputs of the tools that change nodes and read their history.
+//! Inputs and outputs of the tools that change and list nodes.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use sqlx::types::chrono::{DateTime, Utc};
 
 use crate::graph::node_constants::{MAX_BODY_CHARS, MAX_TITLE_CHARS};
+use crate::graph::node_model::{NodeList, NodeSummary};
 use crate::graph::versioning::version_model::{History, Version, VersionSummary};
 
 /// Input of `update_node`.
@@ -114,6 +116,69 @@ impl From<History> for HistoryOutput {
             current_revision: history.current_revision,
             versions: history.versions.into_iter().map(Into::into).collect(),
             version: history.version.map(Into::into),
+        }
+    }
+}
+
+/// Input of `list_nodes`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListNodesInput {
+    /// Only nodes of this type.
+    #[serde(rename = "type")]
+    pub node_type: Option<String>,
+    /// List the deleted nodes instead of the live ones.
+    #[serde(default)]
+    pub deleted: bool,
+}
+
+/// Output of `list_nodes`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ListNodesOutput {
+    /// The nodes, the latest change first.
+    pub nodes: Vec<ListedNodeOutput>,
+    /// Number of matching nodes, including those left out.
+    pub total: i64,
+}
+
+impl From<NodeList> for ListNodesOutput {
+    fn from(list: NodeList) -> Self {
+        Self {
+            nodes: list.nodes.into_iter().map(Into::into).collect(),
+            total: list.total,
+        }
+    }
+}
+
+/// One node of a list.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ListedNodeOutput {
+    /// Identifier of the node.
+    pub id: String,
+    /// Kind of node.
+    #[serde(rename = "type")]
+    pub node_type: String,
+    /// Name of the node.
+    pub title: String,
+    /// Version number.
+    pub revision: i32,
+    /// When the node last changed (RFC 3339, UTC).
+    pub updated_at: String,
+    /// When the node was deleted, or null.
+    pub deleted_at: Option<String>,
+}
+
+impl From<NodeSummary> for ListedNodeOutput {
+    fn from(node: NodeSummary) -> Self {
+        Self {
+            id: node.id.to_string(),
+            node_type: node.node_type,
+            title: node.title,
+            revision: node.revision,
+            updated_at: node.updated_at.to_rfc3339(),
+            deleted_at: node
+                .deleted_at
+                .map(|time: DateTime<Utc>| -> String { time.to_rfc3339() }),
         }
     }
 }

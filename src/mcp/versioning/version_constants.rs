@@ -1,4 +1,4 @@
-//! Descriptions of the tools that change nodes and read their history.
+//! Descriptions of the tools that change and list nodes.
 
 /// Description of `update_node`.
 pub const UPDATE_NODE_DESCRIPTION: &str = "Change the title, the body or both of a saved node. \
@@ -24,7 +24,7 @@ Example: {\"id\": \"3f2b8c1e-5d4a-4b7e-9c1f-0a2b3c4d5e6f\", \"expected_revision\
 
 /// Description of `restore_node`.
 pub const RESTORE_NODE_DESCRIPTION: &str = "Bring back a deleted node, so search finds it \
-again. Input: `id` and \
+again. Find deleted nodes with `list_nodes` and `deleted` set to true. Input: `id` and \
 `expected_revision` (its current revision). Returns `id`, `type`, `title` and the new \
 `revision`. Fails without changing anything when the node is at another revision, is not \
 deleted or does not exist, or the database is unreachable. \
@@ -50,10 +50,21 @@ returns `version`, the same fields and `body`; otherwise `version` is null. Chan
 Fails when the node or the revision does not exist, or the database is unreachable. \
 Example: {\"id\": \"3f2b8c1e-5d4a-4b7e-9c1f-0a2b3c4d5e6f\", \"revision\": 1}";
 
+/// Description of `list_nodes`.
+pub const LIST_NODES_DESCRIPTION: &str = "List saved nodes, the latest change first, without \
+their bodies. Use `search` to find nodes by meaning; use this to browse them or to find \
+deleted ones. Input, all optional: `type` (only nodes of that type), `deleted` (default \
+false; true lists only deleted nodes). Returns `nodes`, at most 500, each with `id`, `type`, \
+`title`, `revision`, `updated_at` and `deleted_at` (null for a live node); times are RFC 3339 \
+in UTC. Also returns `total`, the number of nodes that match `type` and `deleted`. When \
+`total` exceeds the number returned, the older nodes are not listed; `search` finds the live \
+ones. Changes nothing. Fails when the type is unknown or too long, or the database is \
+unreachable. Example: {\"deleted\": true}";
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::node_constants::{MAX_BODY_CHARS, MAX_TITLE_CHARS};
+    use crate::graph::node_constants::{MAX_BODY_CHARS, MAX_LISTED_NODES, MAX_TITLE_CHARS};
     use crate::graph::versioning::version_constants::MAX_HISTORY_VERSIONS;
 
     #[test]
@@ -70,6 +81,10 @@ mod tests {
             (
                 GET_HISTORY_DESCRIPTION,
                 format!("at most {MAX_HISTORY_VERSIONS}"),
+            ),
+            (
+                LIST_NODES_DESCRIPTION,
+                format!("at most {MAX_LISTED_NODES}"),
             ),
         ] {
             assert!(description.contains(&claim), "missing: {claim}");

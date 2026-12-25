@@ -94,7 +94,7 @@ pub enum Error {
     #[error("the request was cancelled; nothing was saved")]
     Cancelled,
     /// No node has the given id.
-    #[error("no node has this id; use `search` to find the right one")]
+    #[error("no node has this id; use `search` or `list_nodes` to find the right one")]
     NodeNotFound,
     /// The node changed since the caller read it.
     #[error(

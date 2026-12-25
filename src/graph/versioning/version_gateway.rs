@@ -3,7 +3,7 @@
 //! A change locks the node, archives the current row, then rewrites it, all in one
 //! transaction.
 
-use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgExecutor};
 use uuid::Uuid;
 
 use super::version_model::{Version, VersionSummary};
@@ -85,16 +85,6 @@ pub async fn set_deleted(
     .bind(deleted)
     .fetch_one(connection)
     .await
-}
-
-/// A read-only transaction in which every query sees the database as the first one did.
-///
-/// # Errors
-///
-/// Returns an error when the transaction cannot be started.
-pub async fn begin_snapshot(pool: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
-    pool.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        .await
 }
 
 /// The newest versions of a node, the current one first. Empty when there is no such node.

@@ -1,4 +1,4 @@
-//! The tools that change nodes and read their history, driven through an MCP client.
+//! The tools that change and list nodes, driven through an MCP client.
 
 // A failed expectation is how a test fails.
 #![allow(clippy::unwrap_used)]
@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
+use noera::graph::node_constants::MAX_LISTED_NODES;
 use noera::graph::versioning::version_constants::MAX_HISTORY_VERSIONS;
 use rmcp::model::{
     CallToolRequest, CallToolRequestParams, CallToolResult, ClientRequest, JsonObject,
@@ -229,6 +230,64 @@ async fn history_is_cut_at_the_version_limit(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn list_filters_by_state_and_type_newest_first(pool: PgPool) {
+    let client: Client = connect(pool).await;
+    let first: Value = create(&client, "First", "").await;
+    let second: Value = create(&client, "Second", "").await;
+    let third: Value = create(&client, "Third", "").await;
+    output(
+        call(
+            &client,
+            "delete_node",
+            json!({ "id": second, "expected_revision": 1 }),
+        )
+        .await,
+    );
+    let edit: Value = json!({ "id": first, "expected_revision": 1, "body": "changed" });
+    output(call(&client, "update_node", edit).await);
+
+    for (arguments, expected) in [
+        (json!({}), vec![&first, &third]),
+        (json!({ "type": "note" }), vec![&first, &third]),
+        (json!({ "deleted": true }), vec![&second]),
+    ] {
+        let listed: Value = output(call(&client, "list_nodes", arguments.clone()).await);
+        let ids: Vec<&Value> = listed["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node: &Value| -> &Value { &node["id"] })
+            .collect();
+        assert_eq!(ids, expected, "{arguments}");
+    }
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn list_stops_at_the_cap_and_counts_all_matches(pool: PgPool) {
+    // Title 1 is the newest; the last one is the only node past the cap.
+    sqlx::query(
+        "INSERT INTO nodes (node_type, title, body, updated_at) \
+         SELECT 'note', n::text, '', now() - make_interval(secs => n) \
+         FROM generate_series(1, $1) AS n",
+    )
+    .bind(i64::from(MAX_LISTED_NODES) + 1)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let client: Client = connect(pool).await;
+
+    let listed: Value = output(call(&client, "list_nodes", json!({})).await);
+
+    let nodes: &Vec<Value> = listed["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), MAX_LISTED_NODES as usize);
+    assert_eq!(
+        (&nodes[0]["title"], &nodes[nodes.len() - 1]["title"]),
+        (&"1".into(), &MAX_LISTED_NODES.to_string().into())
+    );
+    assert_eq!(listed["total"], MAX_LISTED_NODES + 1);
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn broken_inputs_are_reported_as_tool_errors(pool: PgPool) {
     let client: Client = connect(pool).await;
     let id: Value = create(&client, "Cake", "").await;
@@ -249,6 +308,7 @@ async fn broken_inputs_are_reported_as_tool_errors(pool: PgPool) {
             json!({ "id": "not-a-uuid", "expected_revision": 1 }),
         ),
         ("get_history", json!({ "id": unknown })),
+        ("list_nodes", json!({ "type": "recipe" })),
     ] {
         let result: CallToolResult = call(&client, tool, arguments.clone()).await;
 

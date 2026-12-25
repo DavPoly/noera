@@ -7,7 +7,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::node_gateway::{self, NewChunk};
-use super::node_model::{NewNode, Node};
+use super::node_model::{ListRequest, NewNode, Node, NodeList, NodeSummary};
 use crate::common::errors::{EmbeddingError, Error};
 use crate::retrieval::embedding::embedder::{Embedder, run_blocking};
 
@@ -55,15 +55,7 @@ impl NodeService {
         node: NewNode,
         is_cancelled: impl Fn() -> bool + Send,
     ) -> Result<Node, Error> {
-        let known: Vec<String> = node_gateway::list_node_types(&self.pool).await?;
-        if !known
-            .iter()
-            .any(|name: &String| -> bool { name == node.node_type() })
-        {
-            return Err(Error::UnknownNodeType {
-                known: known.join(", "),
-            });
-        }
+        self.check_type(node.node_type()).await?;
         let (title, body): (String, String) = (node.title().to_owned(), node.body().to_owned());
         let embedding: Vector = embed_document(&self.embedder, title, body).await?;
 
@@ -94,5 +86,37 @@ impl NodeService {
         node_gateway::find_node(&self.pool, id)
             .await?
             .ok_or(Error::NodeNotFound)
+    }
+
+    /// The newest live or deleted nodes up to the cap, latest change first, and the count
+    /// of all that match, both as of the same moment.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnknownNodeType`] or [`Error::Database`].
+    pub async fn list(&self, request: ListRequest) -> Result<NodeList, Error> {
+        if let Some(node_type) = request.node_type() {
+            self.check_type(node_type).await?;
+        }
+        let mut snapshot: Transaction<'static, Postgres> =
+            node_gateway::begin_snapshot(&self.pool).await?;
+        let nodes: Vec<NodeSummary> = node_gateway::list_nodes(&mut snapshot, &request).await?;
+        let total: i64 = node_gateway::count_nodes(&mut snapshot, &request).await?;
+        snapshot.commit().await?;
+        Ok(NodeList { nodes, total })
+    }
+
+    async fn check_type(&self, node_type: &str) -> Result<(), Error> {
+        let known: Vec<String> = node_gateway::list_node_types(&self.pool).await?;
+        if known
+            .iter()
+            .any(|name: &String| -> bool { name == node_type })
+        {
+            Ok(())
+        } else {
+            Err(Error::UnknownNodeType {
+                known: known.join(", "),
+            })
+        }
     }
 }

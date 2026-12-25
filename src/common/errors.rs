@@ -155,6 +155,12 @@ pub enum Error {
          `disconnect` them first"
     )]
     AlreadyConnected,
+    /// There is no such connection to disconnect.
+    #[error(
+        "the nodes are not connected this way; check the direction and the relation name; \
+         `list_types` lists the names"
+    )]
+    NotConnected,
     /// The database rejected a request or could not be reached.
     #[error(
         "database error ({}); check that Postgres is running and `noera setup` has been run",

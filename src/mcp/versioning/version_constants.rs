@@ -1,21 +1,42 @@
-//! Descriptions of the tools that change nodes.
+//! Descriptions of the tools that change nodes and read their history.
 
 /// Description of `update_node`.
 pub const UPDATE_NODE_DESCRIPTION: &str = "Change the title, the body or both of a saved node. \
 Read the node with `get_node` first. Input: `id`, `expected_revision` (the revision you read) \
 and at least one of `title` (1 to 200 characters, not blank) and `body` (0 to 2000 \
 characters); a value you give replaces the old one whole, and one you leave out stays. \
-Returns `id`, `type`, `title` and the new `revision`. The old version is kept. Saving can take about ten seconds. \
+Returns `id`, `type`, `title` and the new `revision`. The old version is kept and can be read \
+with `get_history` or brought back with `revert_node`. Saving can take about ten seconds. \
 Fails without saving anything when the node is at another revision (read it again) or \
 does not exist, a limit is broken, the text has too \
 many tokens for the model, the embedding model fails or the database is unreachable. \
 Example: {\"id\": \"3f2b8c1e-5d4a-4b7e-9c1f-0a2b3c4d5e6f\", \"expected_revision\": 1, \
 \"body\": \"The boiler was serviced in April.\"}";
 
+/// Description of `revert_node`.
+pub const REVERT_NODE_DESCRIPTION: &str = "Bring back the title and body a node had at an \
+earlier revision, saved as a new revision; no version is lost. Look up the revision with \
+`get_history`. Input: `id`, `revision` (the earlier one to bring back) and \
+`expected_revision` (the current one). Returns `id`, `type`, `title` and the new `revision`. \
+Saving can take about ten seconds. Fails without saving anything when the node is at another \
+revision than expected, does not exist or has no such \
+earlier revision, the embedding model fails or the database is unreachable. \
+Example: {\"id\": \"3f2b8c1e-5d4a-4b7e-9c1f-0a2b3c4d5e6f\", \"revision\": 1, \
+\"expected_revision\": 3}";
+
+/// Description of `get_history`.
+pub const GET_HISTORY_DESCRIPTION: &str = "See the earlier versions of a node. Input: `id` and optionally `revision`, to also read the body of that version. Returns \
+`current_revision` and `versions`, newest first, at most 100, the current one included, each \
+with `revision`, `title`, `updated_at` (RFC 3339, UTC) and `deleted`. With `revision` it also \
+returns `version`, the same fields and `body`; otherwise `version` is null. Changes nothing. \
+Fails when the node or the revision does not exist, or the database is unreachable. \
+Example: {\"id\": \"3f2b8c1e-5d4a-4b7e-9c1f-0a2b3c4d5e6f\", \"revision\": 1}";
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::graph::node_constants::{MAX_BODY_CHARS, MAX_TITLE_CHARS};
+    use crate::graph::versioning::version_constants::MAX_HISTORY_VERSIONS;
 
     #[test]
     fn descriptions_state_the_limits_and_defaults_in_force() {
@@ -27,6 +48,10 @@ mod tests {
             (
                 UPDATE_NODE_DESCRIPTION,
                 format!("0 to {MAX_BODY_CHARS} characters"),
+            ),
+            (
+                GET_HISTORY_DESCRIPTION,
+                format!("at most {MAX_HISTORY_VERSIONS}"),
             ),
         ] {
             assert!(description.contains(&claim), "missing: {claim}");

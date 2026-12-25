@@ -105,6 +105,9 @@ pub enum Error {
         /// Revision the node is at now.
         current: i32,
     },
+    /// The node never had the requested revision, or it is not an earlier one.
+    #[error("the node has no such revision (reverting needs an earlier one); use `get_history`")]
+    RevisionNotFound,
     /// The database rejected a request or could not be reached.
     #[error(
         "database error ({}); check that Postgres is running and `noera setup` has been run",

@@ -1,11 +1,13 @@
-//! Updating nodes.
+//! Updating and reverting nodes, and reading their history.
 
 use std::sync::Arc;
 
 use sqlx::PgPool;
+use uuid::Uuid;
 
+use super::version_constants::MAX_HISTORY_VERSIONS;
 use super::version_gateway;
-use super::version_model::{NodeEdit, Target};
+use super::version_model::{History, NodeEdit, Target};
 use crate::common::errors::Error;
 use crate::graph::node_gateway::{self, NewChunk};
 use crate::graph::node_model::Node;
@@ -45,6 +47,57 @@ impl VersionService {
         let current = self.current_node(target).await?;
         let (title, body) = edit.apply(current.title, current.body);
         self.rewrite(target, (title, body), is_cancelled).await
+    }
+
+    /// Saves the title and body of an earlier revision as a new one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::RevisionNotFound`] when the node had no such earlier revision,
+    /// and otherwise what [`Self::update`] returns.
+    pub async fn revert(
+        &self,
+        target: Target,
+        revision: i32,
+        is_cancelled: impl Fn() -> bool + Send,
+    ) -> Result<Node, Error> {
+        self.current_node(target).await?;
+        if revision >= target.expected_revision {
+            return Err(Error::RevisionNotFound);
+        }
+        let earlier = version_gateway::find_version(&self.pool, target.id, revision)
+            .await?
+            .ok_or(Error::RevisionNotFound)?;
+        self.rewrite(target, (earlier.summary.title, earlier.body), is_cancelled)
+            .await
+    }
+
+    /// The versions of a node, with the body of `revision` when named, both as of the
+    /// same moment.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NodeNotFound`], [`Error::RevisionNotFound`] or
+    /// [`Error::Database`].
+    pub async fn history(&self, id: Uuid, revision: Option<i32>) -> Result<History, Error> {
+        let mut snapshot = version_gateway::begin_snapshot(&self.pool).await?;
+        let versions =
+            version_gateway::list_versions(&mut snapshot, id, MAX_HISTORY_VERSIONS).await?;
+        let current_revision = versions.first().ok_or(Error::NodeNotFound)?.revision;
+        let version = match revision {
+            Some(revision) => Some(
+                version_gateway::find_version(&mut *snapshot, id, revision)
+                    .await?
+                    .ok_or(Error::RevisionNotFound)?,
+            ),
+            None => None,
+        };
+        snapshot.commit().await?;
+        Ok(History {
+            current_revision,
+            versions,
+            version,
+        })
     }
 
     /// The node, provided it can be rewritten; refuses early, before any embedding.

@@ -60,7 +60,17 @@ async fn every_tool_publishes_a_description_and_schemas(pool: PgPool) {
 
     let mut names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
     names.sort_unstable();
-    assert_eq!(names, ["create_node", "get_node", "search", "update_node"]);
+    assert_eq!(
+        names,
+        [
+            "create_node",
+            "get_history",
+            "get_node",
+            "revert_node",
+            "search",
+            "update_node"
+        ]
+    );
     let mut destructive: Vec<&str> = tools
         .iter()
         .filter(|tool| {
@@ -71,7 +81,7 @@ async fn every_tool_publishes_a_description_and_schemas(pool: PgPool) {
         .map(|tool| tool.name.as_ref())
         .collect();
     destructive.sort_unstable();
-    assert_eq!(destructive, ["update_node"]);
+    assert_eq!(destructive, ["revert_node", "update_node"]);
     assert!(
         tools
             .iter()

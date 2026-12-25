@@ -1,4 +1,4 @@
-//! Updating nodes: kept versions, failed changes and upgrading a database with notes.
+//! Failures of changes, and upgrading a database that already holds notes.
 
 // A failed expectation is how a test fails.
 #![allow(clippy::unwrap_used)]
@@ -11,6 +11,7 @@ use noera::common::database::MIGRATOR;
 use noera::common::errors::{EmbeddingError, Error};
 use noera::graph::node_model::{NewNode, Node};
 use noera::graph::node_service::NodeService;
+use noera::graph::versioning::version_gateway;
 use noera::graph::versioning::version_model::{NodeEdit, Target};
 use noera::graph::versioning::version_service::VersionService;
 use noera::retrieval::embedding::embedder::Embedder;
@@ -51,13 +52,6 @@ impl Embedder for BarrierEmbedder {
     }
 }
 
-async fn kept_bodies(pool: &PgPool) -> Vec<String> {
-    sqlx::query_scalar("SELECT body FROM node_versions ORDER BY revision")
-        .fetch_all(pool)
-        .await
-        .unwrap()
-}
-
 async fn save(pool: &PgPool) -> Node {
     let node = NewNode::new("note".to_owned(), "Cake".to_owned(), "Lemon".to_owned()).unwrap();
     NodeService::new(pool.clone(), Arc::new(WordEmbedder))
@@ -86,22 +80,6 @@ async fn stored(pool: &PgPool) -> (i32, String, bool, String, i64) {
     .fetch_one(pool)
     .await
     .unwrap()
-}
-
-#[sqlx::test(migrator = "MIGRATOR")]
-async fn update_replaces_the_passage_and_keeps_the_old_version(pool: PgPool) {
-    let node = save(&pool).await;
-    let service = VersionService::new(pool.clone(), Arc::new(WordEmbedder));
-
-    let updated = service
-        .update(first_revision(&node), new_body(), || false)
-        .await
-        .unwrap();
-
-    assert_eq!((updated.title.as_str(), updated.revision), ("Cake", 2));
-    let apple = (2, "Apple".to_owned(), false, "Apple".to_owned(), 1);
-    assert_eq!(stored(&pool).await, apple);
-    assert_eq!(kept_bodies(&pool).await, ["Lemon"]);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -161,6 +139,27 @@ async fn one_of_several_changes_from_the_same_revision_wins(pool: PgPool) {
     assert_eq!((revision, versions), (2, 1));
 }
 
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn snapshot_does_not_see_a_later_change(pool: PgPool) {
+    let node = save(&pool).await;
+    let service = VersionService::new(pool.clone(), Arc::new(WordEmbedder));
+    let mut snapshot = version_gateway::begin_snapshot(&pool).await.unwrap();
+    let listed = version_gateway::list_versions(&mut snapshot, node.id, 2)
+        .await
+        .unwrap();
+
+    service
+        .update(first_revision(&node), new_body(), || false)
+        .await
+        .unwrap();
+
+    let later = version_gateway::find_version(&mut *snapshot, node.id, 2)
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert!(later.is_none());
+}
+
 #[sqlx::test(migrations = false)]
 async fn notes_saved_before_the_upgrade_can_be_changed(pool: PgPool) {
     MIGRATOR.run_to(1, &pool).await.unwrap();
@@ -168,11 +167,12 @@ async fn notes_saved_before_the_upgrade_can_be_changed(pool: PgPool) {
 
     MIGRATOR.run(&pool).await.unwrap();
 
-    let service = VersionService::new(pool.clone(), Arc::new(WordEmbedder));
-    let updated = service
+    let service = VersionService::new(pool, Arc::new(WordEmbedder));
+    service
         .update(first_revision(&node), new_body(), || false)
         .await
         .unwrap();
-    assert_eq!(updated.revision, 2);
-    assert_eq!(kept_bodies(&pool).await, ["Lemon"]);
+    let history = service.history(node.id, Some(1)).await.unwrap();
+    assert_eq!(history.current_revision, 2);
+    assert_eq!(history.version.unwrap().body, "Lemon");
 }

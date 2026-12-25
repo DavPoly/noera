@@ -1,4 +1,4 @@
-//! Connecting nodes against a real Postgres.
+//! Connecting and disconnecting nodes against a real Postgres.
 
 // A failed expectation is how a test fails.
 #![allow(clippy::unwrap_used)]
@@ -6,7 +6,8 @@
 use noera::common::errors::Error;
 use noera::graph::edges::edge_model::{ConnectionKey, Note};
 use noera::graph::edges::edge_service::EdgeService;
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 const RELATION: &str = "cites";
@@ -41,6 +42,11 @@ impl Fixture {
         let note: Option<Note> = note.map(|text: &str| -> Note { Note::new(text).unwrap() });
         let key: ConnectionKey = self.key.clone();
         self.service.connect(key, note, || -> bool { false }).await
+    }
+
+    async fn disconnect(&self) -> Result<(), Error> {
+        let key: ConnectionKey = self.key.clone();
+        self.service.disconnect(key, || -> bool { false }).await
     }
 
     /// Note and whether it is disconnected, of every stored connection, oldest first.
@@ -135,4 +141,125 @@ async fn cancelled_connection_saves_nothing(pool: PgPool) {
     assert!(matches!(cancelled, Err(Error::Cancelled)));
     assert!(fixture.stored().await.is_empty());
     assert!(fixture.service.relations().await.unwrap().is_empty());
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn connecting_again_without_a_note_revives_the_old_one(pool: PgPool) {
+    let fixture: Fixture = Fixture::new(pool).await;
+    fixture.connect(Some("why")).await.unwrap();
+    fixture.disconnect().await.unwrap();
+
+    let note: Option<String> = fixture.connect(None).await.unwrap();
+
+    assert_eq!(note.as_deref(), Some("why"));
+    assert_eq!(fixture.stored().await, [(Some("why".to_owned()), false)]);
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn connecting_again_with_a_note_keeps_the_old_one_in_history(pool: PgPool) {
+    let fixture: Fixture = Fixture::new(pool).await;
+    fixture.connect(Some("old")).await.unwrap();
+    fixture.disconnect().await.unwrap();
+
+    fixture.connect(Some("new")).await.unwrap();
+
+    let expected: [(Option<String>, bool); 2] = [
+        (Some("old".to_owned()), true),
+        (Some("new".to_owned()), false),
+    ];
+    assert_eq!(fixture.stored().await, expected);
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn disconnecting_twice_is_refused(pool: PgPool) {
+    let fixture: Fixture = Fixture::new(pool).await;
+    fixture.connect(None).await.unwrap();
+    fixture.disconnect().await.unwrap();
+
+    let repeated: Result<(), Error> = fixture.disconnect().await;
+
+    assert!(matches!(repeated, Err(Error::NotConnected)));
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn disconnecting_in_the_wrong_direction_is_refused(pool: PgPool) {
+    let mut fixture: Fixture = Fixture::new(pool).await;
+    fixture.connect(None).await.unwrap();
+    fixture.key = ConnectionKey::new(fixture.ends[1], fixture.ends[0], RELATION).unwrap();
+
+    let reversed: Result<(), Error> = fixture.disconnect().await;
+
+    assert!(matches!(reversed, Err(Error::NotConnected)));
+    assert_eq!(fixture.stored().await, [(None, false)]);
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn deleted_node_can_be_disconnected(pool: PgPool) {
+    let fixture: Fixture = Fixture::new(pool).await;
+    fixture.connect(None).await.unwrap();
+    sqlx::query("UPDATE nodes SET deleted_at = now() WHERE id = $1")
+        .bind(fixture.ends[1])
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+
+    fixture.disconnect().await.unwrap();
+
+    assert_eq!(fixture.stored().await, [(None, true)]);
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn cancelled_disconnection_keeps_the_connection(pool: PgPool) {
+    let fixture: Fixture = Fixture::new(pool).await;
+    fixture.connect(None).await.unwrap();
+
+    let cancelled: Result<(), Error> = fixture
+        .service
+        .disconnect(fixture.key.clone(), || -> bool { true })
+        .await;
+
+    assert!(matches!(cancelled, Err(Error::Cancelled)));
+    assert_eq!(fixture.stored().await, [(None, false)]);
+}
+
+/// Waits until this many sessions of the test database wait for a lock, or `task` ends.
+async fn wait_for_blocked<T>(pool: &PgPool, sessions: i64, task: &JoinHandle<T>) {
+    let mut blocked: i64 = 0;
+    while blocked < sessions && !task.is_finished() {
+        blocked = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    }
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn connect_racing_a_disconnect_keeps_the_note(pool: PgPool) {
+    let fixture: Fixture = Fixture::new(pool).await;
+    fixture.connect(Some("why")).await.unwrap();
+    // Holding the connection's row stops `disconnect` halfway through.
+    let mut blocker: Transaction<Postgres> = fixture.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM edges FOR UPDATE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let (service, key): (EdgeService, ConnectionKey) =
+        (fixture.service.clone(), fixture.key.clone());
+    let disconnecting: JoinHandle<Result<(), Error>> =
+        tokio::spawn(async move { service.disconnect(key, || -> bool { false }).await });
+    wait_for_blocked(&fixture.pool, 1, &disconnecting).await;
+    let (service, key): (EdgeService, ConnectionKey) =
+        (fixture.service.clone(), fixture.key.clone());
+    let connecting: JoinHandle<Result<Option<String>, Error>> =
+        tokio::spawn(async move { service.connect(key, None, || -> bool { false }).await });
+    wait_for_blocked(&fixture.pool, 2, &connecting).await;
+
+    blocker.rollback().await.unwrap();
+
+    disconnecting.await.unwrap().unwrap();
+    let note: Option<String> = connecting.await.unwrap().unwrap();
+    assert_eq!(note.as_deref(), Some("why"));
 }

@@ -72,10 +72,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_follow_snake_case_up_to_the_limit() {
+    fn snake_case_name_up_to_the_limit_is_accepted() {
         for name in ["a", "to_do2", &"a".repeat(MAX_TYPE_NAME_CHARS)] {
             assert!(NewNodeType::new(name, "d").is_ok(), "{name}");
         }
+    }
+
+    #[test]
+    fn name_outside_snake_case_or_over_the_limit_is_rejected() {
         let too_long: String = "a".repeat(MAX_TYPE_NAME_CHARS + 1);
         for name in ["", "To", "2a", "_a", "a-b", "a b", "é", "a\n", &too_long] {
             let error: Option<ValidationError> = NewNodeType::new(name, "d").err();
@@ -88,7 +92,7 @@ mod tests {
     }
 
     #[test]
-    fn description_is_trimmed_before_its_limits_apply() {
+    fn description_is_trimmed_before_the_length_limit_applies() {
         let longest: String = "é".repeat(MAX_TYPE_DESCRIPTION_CHARS);
 
         let trimmed: Option<String> = NewNodeType::new("a", &format!(" {longest}\n"))
@@ -96,7 +100,12 @@ mod tests {
             .map(|new_type: NewNodeType| -> String { new_type.into_node_type().description });
 
         assert_eq!(trimmed.as_deref(), Some(longest.as_str()));
-        for description in [" \n", &format!("{longest}é"), "a\0b"] {
+    }
+
+    #[test]
+    fn blank_too_long_or_nul_description_is_rejected() {
+        let too_long: String = "é".repeat(MAX_TYPE_DESCRIPTION_CHARS + 1);
+        for description in [" \n", &too_long, "a\0b"] {
             assert!(NewNodeType::new("a", description).is_err());
         }
     }

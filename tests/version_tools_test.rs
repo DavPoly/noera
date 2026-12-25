@@ -5,18 +5,23 @@
 
 mod support;
 
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use noera::graph::versioning::version_constants::MAX_HISTORY_VERSIONS;
-use rmcp::model::{CallToolRequest, CallToolRequestParams, CallToolResult, ClientRequest};
+use rmcp::model::{
+    CallToolRequest, CallToolRequestParams, CallToolResult, ClientRequest, JsonObject,
+};
 use rmcp::object;
-use rmcp::service::PeerRequestOptions;
+use rmcp::service::{PeerRequestOptions, RequestHandle, RoleClient};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use support::mcp_client::{Client, HeldEmbedder, call, connect, connect_with, output};
+use tokio::task::JoinHandle;
 
 async fn create(client: &Client, title: &str, body: &str) -> Value {
-    let note = json!({ "title": title, "body": body });
+    let note: Value = json!({ "title": title, "body": body });
     output(call(client, "create_node", note).await)["id"].clone()
 }
 
@@ -31,28 +36,28 @@ fn error_text(result: &CallToolResult) -> String {
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn update_replaces_what_is_given_and_what_search_finds(pool: PgPool) {
-    let client = connect(pool).await;
-    let id = create(&client, "Boiler", "Serviced in March").await;
-    let edit = json!({ "id": id, "expected_revision": 1, "body": "Replaced by a heatpump" });
+    let client: Client = connect(pool).await;
+    let id: Value = create(&client, "Boiler", "Serviced in March").await;
+    let edit: Value = json!({ "id": id, "expected_revision": 1, "body": "Replaced by a heatpump" });
 
-    let updated = output(call(&client, "update_node", edit).await);
+    let updated: Value = output(call(&client, "update_node", edit).await);
 
     assert_eq!(updated["revision"], 2);
-    let node = read(&client, &id).await;
+    let node: Value = read(&client, &id).await;
     assert_eq!(
         (&node["title"], &node["body"]),
         (&"Boiler".into(), &"Replaced by a heatpump".into())
     );
-    let found = output(call(&client, "search", json!({ "query": "heatpump" })).await);
+    let found: Value = output(call(&client, "search", json!({ "query": "heatpump" })).await);
     assert_eq!(found["results"][0]["passage"], "Replaced by a heatpump");
     assert_eq!(found["results"].as_array().unwrap().len(), 1);
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn stale_revision_is_refused_and_changes_nothing(pool: PgPool) {
-    let client = connect(pool.clone()).await;
-    let id = create(&client, "Boiler", "private-content").await;
-    let before = read(&client, &id).await;
+    let client: Client = connect(pool.clone()).await;
+    let id: Value = create(&client, "Boiler", "private-content").await;
+    let before: Value = read(&client, &id).await;
 
     for (tool, arguments) in [
         (
@@ -64,7 +69,7 @@ async fn stale_revision_is_refused_and_changes_nothing(pool: PgPool) {
             json!({ "id": id, "expected_revision": 2, "revision": 1 }),
         ),
     ] {
-        let message = error_text(&call(&client, tool, arguments).await);
+        let message: String = error_text(&call(&client, tool, arguments).await);
 
         assert!(message.contains("revision 1"), "{tool}: {message}");
         assert!(!message.contains("private-content"), "{message}");
@@ -79,67 +84,69 @@ async fn stale_revision_is_refused_and_changes_nothing(pool: PgPool) {
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn revert_brings_back_earlier_text_for_search(pool: PgPool) {
-    let client = connect(pool).await;
-    let id = create(&client, "Cake", "Lemon").await;
-    let edit = json!({ "id": id, "expected_revision": 1, "title": "Pie", "body": "Apple" });
+    let client: Client = connect(pool).await;
+    let id: Value = create(&client, "Cake", "Lemon").await;
+    let edit: Value = json!({ "id": id, "expected_revision": 1, "title": "Pie", "body": "Apple" });
     output(call(&client, "update_node", edit).await);
 
-    let revert = json!({ "id": id, "expected_revision": 2, "revision": 1 });
-    let reverted = output(call(&client, "revert_node", revert).await);
+    let revert: Value = json!({ "id": id, "expected_revision": 2, "revision": 1 });
+    let reverted: Value = output(call(&client, "revert_node", revert).await);
 
     assert_eq!(
         (&reverted["title"], &reverted["revision"]),
         (&"Cake".into(), &3.into())
     );
-    let found = output(call(&client, "search", json!({ "query": "lemon" })).await);
+    let found: Value = output(call(&client, "search", json!({ "query": "lemon" })).await);
     assert_eq!(found["results"][0]["passage"], "Lemon");
     for revision in [3, 9] {
-        let revert = json!({ "id": id, "expected_revision": 3, "revision": revision });
-        let message = error_text(&call(&client, "revert_node", revert).await);
+        let revert: Value = json!({ "id": id, "expected_revision": 3, "revision": revision });
+        let message: String = error_text(&call(&client, "revert_node", revert).await);
         assert!(message.contains("get_history"), "{message}");
     }
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn history_lists_newest_first_and_reads_one_version(pool: PgPool) {
-    let client = connect(pool).await;
-    let id = create(&client, "Cake", "Lemon").await;
-    let edit = json!({ "id": id, "expected_revision": 1, "title": "Pie" });
+    let client: Client = connect(pool).await;
+    let id: Value = create(&client, "Cake", "Lemon").await;
+    let edit: Value = json!({ "id": id, "expected_revision": 1, "title": "Pie" });
     output(call(&client, "update_node", edit).await);
-    let history = output(call(&client, "get_history", json!({ "id": id })).await);
-    let first = output(call(&client, "get_history", json!({ "id": id, "revision": 1 })).await);
+    let history: Value = output(call(&client, "get_history", json!({ "id": id })).await);
+    let first: Value =
+        output(call(&client, "get_history", json!({ "id": id, "revision": 1 })).await);
 
     assert_eq!(history["current_revision"], 2);
     assert_eq!(history["version"], Value::Null);
-    let rows: Vec<_> = history["versions"]
+    let rows: Vec<Value> = history["versions"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|row| json!([row["revision"], row["title"], row["deleted"]]))
+        .map(|row: &Value| -> Value { json!([row["revision"], row["title"], row["deleted"]]) })
         .collect();
     assert_eq!(rows, [json!([2, "Pie", false]), json!([1, "Cake", false])]);
     assert_eq!(
         (&first["version"]["title"], &first["version"]["body"]),
         (&"Cake".into(), &"Lemon".into())
     );
-    let missing = call(&client, "get_history", json!({ "id": id, "revision": 3 })).await;
+    let missing: CallToolResult =
+        call(&client, "get_history", json!({ "id": id, "revision": 3 })).await;
     assert!(error_text(&missing).contains("revision"));
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn history_is_cut_at_the_version_limit(pool: PgPool) {
-    let client = connect(pool).await;
-    let id = create(&client, "Cake", "Lemon").await;
+    let client: Client = connect(pool).await;
+    let id: Value = create(&client, "Cake", "Lemon").await;
     for revision in 1..=MAX_HISTORY_VERSIONS {
-        let edit = json!({ "id": id, "expected_revision": revision, "title": "Cake" });
+        let edit: Value = json!({ "id": id, "expected_revision": revision, "title": "Cake" });
         output(call(&client, "update_node", edit).await);
     }
 
-    let history = output(call(&client, "get_history", json!({ "id": id })).await);
+    let history: Value = output(call(&client, "get_history", json!({ "id": id })).await);
 
-    let versions = history["versions"].as_array().unwrap();
+    let versions: &Vec<Value> = history["versions"].as_array().unwrap();
     assert_eq!(versions.len(), MAX_HISTORY_VERSIONS as usize);
-    let oldest = &versions[versions.len() - 1];
+    let oldest: &Value = &versions[versions.len() - 1];
     assert_eq!(
         (&versions[0]["revision"], &oldest["revision"]),
         (&(MAX_HISTORY_VERSIONS + 1).into(), &2.into())
@@ -148,9 +155,9 @@ async fn history_is_cut_at_the_version_limit(pool: PgPool) {
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn broken_inputs_are_reported_as_tool_errors(pool: PgPool) {
-    let client = connect(pool).await;
-    let id = create(&client, "Cake", "").await;
-    let unknown = "00000000-0000-0000-0000-000000000000";
+    let client: Client = connect(pool).await;
+    let id: Value = create(&client, "Cake", "").await;
+    let unknown: &str = "00000000-0000-0000-0000-000000000000";
 
     for (tool, arguments) in [
         ("update_node", json!({ "id": id, "expected_revision": 1 })),
@@ -164,7 +171,7 @@ async fn broken_inputs_are_reported_as_tool_errors(pool: PgPool) {
         ),
         ("get_history", json!({ "id": unknown })),
     ] {
-        let result = call(&client, tool, arguments.clone()).await;
+        let result: CallToolResult = call(&client, tool, arguments.clone()).await;
 
         assert_eq!(result.is_error, Some(true), "{tool} {arguments}");
     }
@@ -172,23 +179,26 @@ async fn broken_inputs_are_reported_as_tool_errors(pool: PgPool) {
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn change_that_lands_while_another_embeds_wins(pool: PgPool) {
-    let client = connect(pool.clone()).await;
-    let id = create(&client, "Cake", "Lemon").await;
-    let (embedder, has_started, release) = HeldEmbedder::new();
-    let slow = connect_with(pool, embedder).await;
-    let arguments = object!({ "id": id.clone(), "expected_revision": 1, "body": "Slow" });
-    let pending = tokio::spawn(async move { call(&slow, "update_node", arguments.into()).await });
-    tokio::task::spawn_blocking(move || has_started.recv().unwrap())
+    let client: Client = connect(pool.clone()).await;
+    let id: Value = create(&client, "Cake", "Lemon").await;
+    let (embedder, has_started, release): (Arc<HeldEmbedder>, Receiver<()>, Sender<()>) =
+        HeldEmbedder::new();
+    let slow: Client = connect_with(pool, embedder).await;
+    let arguments: JsonObject =
+        object!({ "id": id.clone(), "expected_revision": 1, "body": "Slow" });
+    let pending: JoinHandle<CallToolResult> =
+        tokio::spawn(async move { call(&slow, "update_node", arguments.into()).await });
+    tokio::task::spawn_blocking(move || -> () { has_started.recv().unwrap() })
         .await
         .unwrap();
 
-    let quick = json!({ "id": id, "expected_revision": 1, "body": "Quick" });
+    let quick: Value = json!({ "id": id, "expected_revision": 1, "body": "Quick" });
     output(call(&client, "update_node", quick).await);
     release.send(()).unwrap();
 
-    let message = error_text(&pending.await.unwrap());
+    let message: String = error_text(&pending.await.unwrap());
     assert!(message.contains("revision 2"), "{message}");
-    let node = read(&client, &id).await;
+    let node: Value = read(&client, &id).await;
     assert_eq!(
         (&node["body"], &node["revision"]),
         (&"Quick".into(), &2.into())
@@ -197,20 +207,22 @@ async fn change_that_lands_while_another_embeds_wins(pool: PgPool) {
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn cancelled_update_is_not_stored(pool: PgPool) {
-    let client = connect(pool.clone()).await;
-    let id = create(&client, "Cake", "Lemon").await;
-    let before = read(&client, &id).await;
-    let (embedder, has_started, release) = HeldEmbedder::new();
-    let slow = connect_with(pool, embedder).await;
-    let arguments = object!({ "id": id.clone(), "expected_revision": 1, "body": "Apple" });
-    let request = ClientRequest::CallToolRequest(CallToolRequest::new(
+    let client: Client = connect(pool.clone()).await;
+    let id: Value = create(&client, "Cake", "Lemon").await;
+    let before: Value = read(&client, &id).await;
+    let (embedder, has_started, release): (Arc<HeldEmbedder>, Receiver<()>, Sender<()>) =
+        HeldEmbedder::new();
+    let slow: Client = connect_with(pool, embedder).await;
+    let arguments: JsonObject =
+        object!({ "id": id.clone(), "expected_revision": 1, "body": "Apple" });
+    let request: ClientRequest = ClientRequest::CallToolRequest(CallToolRequest::new(
         CallToolRequestParams::new("update_node").with_arguments(arguments),
     ));
-    let handle = slow
+    let handle: RequestHandle<RoleClient> = slow
         .send_cancellable_request(request, PeerRequestOptions::no_options())
         .await
         .unwrap();
-    tokio::task::spawn_blocking(move || has_started.recv().unwrap())
+    tokio::task::spawn_blocking(move || -> () { has_started.recv().unwrap() })
         .await
         .unwrap();
 

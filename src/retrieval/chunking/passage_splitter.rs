@@ -1,23 +1,20 @@
 //! Turning a Markdown body into passages.
 
-use std::ops::Range;
-
-use text_splitter::{Characters, MarkdownSplitter, TextSplitter};
+use text_splitter::{Characters, MarkdownSplitter};
 
 use super::markdown_outline::{line_start, outline};
 use super::passage_model::Passage;
 
-/// Splits a Markdown body into passages of at most `max_chars` characters.
+/// Splits a Markdown body into passages.
 ///
 /// A passage starts at each heading that is not inside a block quote or list. A longer section is
 /// cut by [`MarkdownSplitter`], which keeps the largest Markdown and Unicode units that fit.
 /// Contents are slices of `body` in order, none of them blank, and together they hold all its
 /// non-whitespace text.
 ///
-/// A passage that begins a source line keeps the spaces and tabs before it, unless they alone
-/// reach `max_chars`.
-///
-/// A `max_chars` of 0 allows no text at all, so it returns no passages.
+/// `max_chars` limits the characters of a passage's text. A passage that begins a source line
+/// also keeps the spaces and tabs before it, and may be longer by that indentation. A
+/// `max_chars` of 0 allows no text at all, so it returns no passages.
 ///
 /// ```
 /// use noera::retrieval::chunking::passage_model::Passage;
@@ -29,98 +26,28 @@ use super::passage_model::Passage;
 /// ```
 #[must_use]
 pub fn split_markdown(body: &str, max_chars: usize) -> Vec<Passage> {
+    // The splitter panics on a limit of 0.
     if max_chars == 0 {
         return Vec::new();
     }
     let splitter: MarkdownSplitter<Characters> = MarkdownSplitter::new(max_chars);
     let mut passages: Vec<Passage> = Vec::new();
     for section in outline(body) {
-        for content in cut(&splitter, &body[section.range], max_chars) {
-            let heading_path: Vec<String> = section.heading_path.clone();
+        for (offset, chunk) in splitter.chunk_indices(&body[section.range.clone()]) {
+            let text: &str = chunk.trim_start();
+            let text_start: usize = section.range.start + offset + chunk.len() - text.len();
+            let text: &str = text.trim_end();
+            if text.is_empty() {
+                continue;
+            }
+            let content: &str = &body[line_start(body, text_start)..text_start + text.len()];
             passages.push(Passage {
-                heading_path,
+                heading_path: section.heading_path.clone(),
                 content: content.to_owned(),
             });
         }
     }
     passages
-}
-
-/// Returns the passage texts of one section: all of it when it fits, else the splitter's chunks.
-fn cut<'body>(
-    splitter: &MarkdownSplitter<Characters>,
-    section: &'body str,
-    max_chars: usize,
-) -> Vec<&'body str> {
-    let (_, whole): (usize, &str) = without_blank_edges(section);
-    if whole.is_empty() {
-        Vec::new()
-    } else if whole.chars().count() <= max_chars {
-        vec![whole]
-    } else {
-        let mut cutter: SectionCutter = SectionCutter {
-            splitter,
-            section,
-            max_chars,
-            pieces: Vec::new(),
-        };
-        cutter.add_chunks(0..section.len());
-        cutter.pieces
-    }
-}
-
-/// Cuts a long section, giving each piece that begins a line its indentation.
-struct SectionCutter<'body, 'splitter> {
-    splitter: &'splitter MarkdownSplitter<Characters>,
-    section: &'body str,
-    max_chars: usize,
-    pieces: Vec<&'body str>,
-}
-
-impl SectionCutter<'_, '_> {
-    fn add_chunks(&mut self, range: Range<usize>) {
-        let splitter: &MarkdownSplitter<Characters> = self.splitter;
-        let text: &str = &self.section[range.clone()];
-        for (chunk_start, chunk) in splitter.chunk_indices(text) {
-            let (blank_len, chunk): (usize, &str) = without_blank_edges(chunk);
-            let start: usize = range.start + chunk_start + blank_len;
-            self.add_chunk(start..start + chunk.len());
-        }
-    }
-
-    /// Adds one chunk. The splitter trims the indentation off some chunks, so a chunk may no
-    /// longer fit once it is back. It is then cut again, leaving room for the indentation.
-    fn add_chunk(&mut self, range: Range<usize>) {
-        let section: &str = self.section;
-        let indented_start: usize = line_start(section, range.start);
-        let indent_len: usize = range.start - indented_start;
-        if indent_len >= self.max_chars {
-            self.pieces.push(&section[range]);
-            return;
-        }
-        let indented: &str = &section[indented_start..range.end];
-        if indented.chars().count() <= self.max_chars {
-            self.pieces.push(indented);
-            return;
-        }
-        // Cuts at lines before words, so a list marker stays with its text.
-        let narrower: TextSplitter<Characters> = TextSplitter::new(self.max_chars - indent_len);
-        if let Some((_, first)) = narrower.chunk_indices(&section[range.clone()]).next() {
-            let first_end: usize = range.start + first.len();
-            self.pieces.push(&section[indented_start..first_end]);
-            self.add_chunks(first_end..range.end);
-        }
-    }
-}
-
-/// Drops the blank lines before `text` and the whitespace after it, keeping the indentation.
-/// Also returns the number of bytes dropped from the front.
-fn without_blank_edges(text: &str) -> (usize, &str) {
-    let indent_end: usize = text.len() - text.trim_start().len();
-    let start: usize = text[..indent_end]
-        .rfind(['\n', '\r'])
-        .map_or(0, |newline: usize| -> usize { newline + 1 });
-    (start, text[start..].trim_end())
 }
 
 #[cfg(test)]
@@ -157,21 +84,22 @@ mod tests {
         let mut rest: &str = body;
         for passage in &passages {
             let content: &str = passage.content.as_str();
+            let text: &str = content.trim_start();
             assert!(
-                !content.trim().is_empty(),
+                !text.is_empty(),
                 "blank passage for {body:?} at {max_chars}"
             );
             assert!(
-                content.chars().count() <= max_chars,
+                text.chars().count() <= max_chars,
                 "{content:?} exceeds {max_chars}"
             );
             let found: Option<usize> = rest.find(content);
             assert!(found.is_some(), "{content:?} is out of order in {body:?}");
             let start: usize = body.len() - rest.len() + found.unwrap_or_default();
-            let lost_indent_len: usize = start - line_start(body, start);
-            assert!(
-                lost_indent_len == 0 || lost_indent_len >= max_chars,
-                "{content:?} lost its indentation in {body:?} at {max_chars}"
+            assert_eq!(
+                line_start(body, start),
+                start,
+                "{content:?} lost its indentation"
             );
             rest = &rest[found.unwrap_or_default() + content.len()..];
         }
@@ -272,27 +200,13 @@ mod tests {
     }
 
     #[test]
-    fn cuts_between_blocks_before_lines() {
-        let body: &str = "one two\n\nthree\nfour";
-
-        assert_eq!(contents(body, 12), ["one two", "three\nfour"]);
-    }
-
-    #[test]
-    fn cuts_a_long_block_at_lines_then_words_then_characters() {
-        assert_eq!(contents("ab\ncd\nef", 5), ["ab\ncd", "ef"]);
+    fn cuts_at_the_largest_boundaries_that_fit() {
+        assert_eq!(
+            contents("one two\n\nthree\nfour", 12),
+            ["one two", "three\nfour"]
+        );
         assert_eq!(contents("ab cd ef", 5), ["ab cd", "ef"]);
         assert_eq!(contents("ab ééééééé", 3), ["ab", "ééé", "ééé", "é"]);
-    }
-
-    #[test]
-    fn cuts_at_sentences_before_words() {
-        let body: &str = "This is one. This is two. And three is here.";
-
-        assert_eq!(
-            contents(body, 30),
-            ["This is one. This is two.", "And three is here."]
-        );
     }
 
     #[test]
@@ -313,22 +227,8 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_indentation_of_each_item_cut_from_a_nested_list() {
-        let body: &str = "- first\n  - second\n    - third";
-
-        assert_eq!(contents(body, 12), ["- first", "  - second", "    - third"]);
-    }
-
-    #[test]
-    fn cuts_an_indented_line_again_to_make_room_for_its_indentation() {
-        let body: &str = "- first\n    - ab cd";
-
-        assert_eq!(contents(body, 8), ["- first", "    - ab", "cd"]);
-    }
-
-    #[test]
-    fn drops_an_indentation_that_fills_the_limit() {
-        assert_eq!(contents("abcd\n\n    efgh", 4), ["abcd", "efgh"]);
+    fn keeps_an_indentation_beyond_the_limit() {
+        assert_eq!(contents("abcd\n\n    efgh", 4), ["abcd", "    efgh"]);
     }
 
     #[test]

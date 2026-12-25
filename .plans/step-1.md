@@ -152,8 +152,9 @@ updated.
 `pulldown-cmark`. A passage starts at each heading; `content` is source text,
 heading line included; `heading_path` is the enclosing headings and its own.
 A longer section is cut by `text-splitter`'s `MarkdownSplitter`, at the
-largest Markdown or Unicode boundaries that fit. No passage is blank or
-longer than `max_chars`, and no non-whitespace text is lost or repeated.
+largest Markdown or Unicode boundaries that fit. `max_chars` limits the
+text; a passage may be longer by its leading indentation. No passage is
+blank, and no non-whitespace text is lost or repeated.
 
 Files: T4 owns `Cargo.toml`, `Cargo.lock`, `src/retrieval/mod.rs` and
 `src/retrieval/chunking/`. T3 owns `build.rs`, `migrations/`, the rest of

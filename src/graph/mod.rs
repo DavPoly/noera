@@ -1,5 +1,6 @@
 //! Nodes of the knowledge graph.
 
+pub mod edges;
 pub mod node_constants;
 pub mod node_gateway;
 pub mod node_model;

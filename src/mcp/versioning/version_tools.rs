@@ -14,7 +14,7 @@ use super::version_model::{
     RevertNodeInput, UpdateNodeInput,
 };
 use crate::common::errors::{Error, ValidationError};
-use crate::graph::node_model::{ListRequest, Node, NodePage};
+use crate::graph::node_model::{ListRequest, Node, NodeList};
 use crate::graph::versioning::version_model::{History, NodeEdit, Target};
 use crate::mcp::tool_model::SavedNodeOutput;
 use crate::mcp::tool_server::{ToolServer, parse_id, report};
@@ -137,15 +137,13 @@ impl ToolServer {
         &self,
         Parameters(input): Parameters<ListNodesInput>,
     ) -> Result<Json<ListNodesOutput>, String> {
-        let request: ListRequest =
-            ListRequest::new(input.node_type, input.deleted, input.limit, input.offset).map_err(
-                |error: ValidationError| -> String { report("list_nodes", &error.into()) },
-            )?;
-        let page: NodePage = self
+        let request: ListRequest = ListRequest::new(input.node_type, input.deleted)
+            .map_err(|error: ValidationError| -> String { report("list_nodes", &error.into()) })?;
+        let list: NodeList = self
             .nodes
             .list(request)
             .await
             .map_err(|error: Error| -> String { report("list_nodes", &error) })?;
-        Ok(Json(page.into()))
+        Ok(Json(list.into()))
     }
 }

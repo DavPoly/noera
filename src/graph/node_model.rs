@@ -3,7 +3,7 @@
 use sqlx::types::chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use super::node_constants::{MAX_BODY_CHARS, MAX_LIST_LIMIT, MAX_TITLE_CHARS};
+use super::node_constants::{MAX_BODY_CHARS, MAX_TITLE_CHARS};
 use crate::common::errors::ValidationError;
 use crate::common::validation::check_text;
 
@@ -87,13 +87,11 @@ impl NewNode {
     }
 }
 
-/// A page of nodes that passed validation.
+/// A listing that passed validation.
 #[derive(Debug, Clone)]
 pub struct ListRequest {
     node_type: Option<String>,
     deleted: bool,
-    limit: u32,
-    offset: u32,
 }
 
 impl ListRequest {
@@ -102,30 +100,12 @@ impl ListRequest {
     ///
     /// # Errors
     ///
-    /// Returns [`ValidationError`] when the limit is outside 1 to [`MAX_LIST_LIMIT`] or
-    /// the type cannot be a type name.
-    pub fn new(
-        node_type: Option<String>,
-        deleted: bool,
-        limit: u32,
-        offset: u32,
-    ) -> Result<Self, ValidationError> {
+    /// Returns [`ValidationError`] when the type cannot be a type name.
+    pub fn new(node_type: Option<String>, deleted: bool) -> Result<Self, ValidationError> {
         if let Some(node_type) = &node_type {
             check_text("type", node_type, MAX_TITLE_CHARS)?;
         }
-        if !(1..=MAX_LIST_LIMIT).contains(&limit) {
-            return Err(ValidationError::OutOfRange {
-                field: "limit",
-                min: 1,
-                max: MAX_LIST_LIMIT,
-            });
-        }
-        Ok(Self {
-            node_type,
-            deleted,
-            limit,
-            offset,
-        })
+        Ok(Self { node_type, deleted })
     }
 
     /// The only type wanted, or `None` for all.
@@ -138,18 +118,6 @@ impl ListRequest {
     #[must_use]
     pub fn deleted(&self) -> bool {
         self.deleted
-    }
-
-    /// Largest number of nodes wanted.
-    #[must_use]
-    pub fn limit(&self) -> u32 {
-        self.limit
-    }
-
-    /// Number of nodes to skip.
-    #[must_use]
-    pub fn offset(&self) -> u32 {
-        self.offset
     }
 }
 
@@ -170,32 +138,14 @@ pub struct NodeSummary {
     pub deleted_at: Option<DateTime<Utc>>,
 }
 
-/// One page of a listing.
+/// The result of a listing.
 #[derive(Debug, Clone)]
-pub struct NodePage {
-    /// The nodes of this page.
+pub struct NodeList {
+    /// The matching nodes, the latest change first, at most
+    /// [`MAX_LISTED_NODES`](super::node_constants::MAX_LISTED_NODES).
     pub nodes: Vec<NodeSummary>,
-    /// How many nodes the listing covers over all its pages.
+    /// How many nodes match, including those left out.
     pub total: i64,
-    /// Offset of the next page, or `None` on the last one.
-    pub next_offset: Option<u32>,
-}
-
-impl NodePage {
-    /// The page that `request` asked for. `nodes` and `total` must be read from the same
-    /// state of the database.
-    #[must_use]
-    pub fn new(request: &ListRequest, nodes: Vec<NodeSummary>, total: i64) -> Self {
-        let next_offset: Option<u32> = request
-            .offset
-            .checked_add(request.limit)
-            .filter(|next: &u32| -> bool { i64::from(*next) < total });
-        Self {
-            nodes,
-            total,
-            next_offset,
-        }
-    }
 }
 
 #[cfg(test)]

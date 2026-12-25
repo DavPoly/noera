@@ -57,7 +57,7 @@ impl OutlineBuilder {
 }
 
 /// Moves a position back over the indentation of its line.
-fn line_start(body: &str, position: usize) -> usize {
+pub(super) fn line_start(body: &str, position: usize) -> usize {
     let before: &str = body[..position].trim_end_matches([' ', '\t']);
     if before.is_empty() || before.ends_with(['\n', '\r']) {
         before.len()

@@ -16,12 +16,12 @@ use super::mcp_constants::{
 use super::tool_model::{
     CreateNodeInput, GetNodeInput, NodeOutput, SavedNodeOutput, SearchInput, SearchOutput,
 };
-use crate::common::errors::{EmbeddingError, Error};
-use crate::graph::node_model::NewNode;
+use crate::common::errors::{EmbeddingError, Error, ValidationError};
+use crate::graph::node_model::{NewNode, Node};
 use crate::graph::node_service::NodeService;
 use crate::graph::versioning::version_service::VersionService;
 use crate::retrieval::embedding::embedder::Embedder;
-use crate::retrieval::search::search_model::SearchRequest;
+use crate::retrieval::search::search_model::{SearchHit, SearchRequest};
 use crate::retrieval::search::search_service::SearchService;
 
 /// The MCP server of the knowledge graph.
@@ -53,13 +53,13 @@ impl ToolServer {
         Parameters(input): Parameters<CreateNodeInput>,
         cancellation: CancellationToken,
     ) -> Result<Json<SavedNodeOutput>, String> {
-        let node = NewNode::new(input.node_type, input.title, input.body)
-            .map_err(|error| report("create_node", &error.into()))?;
-        let saved = self
+        let node: NewNode = NewNode::new(input.node_type, input.title, input.body)
+            .map_err(|error: ValidationError| -> String { report("create_node", &error.into()) })?;
+        let saved: Node = self
             .nodes
-            .create(node, || cancellation.is_cancelled())
+            .create(node, || -> bool { cancellation.is_cancelled() })
             .await
-            .map_err(|error| report("create_node", &error))?;
+            .map_err(|error: Error| -> String { report("create_node", &error) })?;
         tracing::info!(node_id = %saved.id, "node saved");
         Ok(Json(saved.into()))
     }
@@ -72,12 +72,12 @@ impl ToolServer {
         &self,
         Parameters(input): Parameters<GetNodeInput>,
     ) -> Result<Json<NodeOutput>, String> {
-        let id = parse_id("get_node", &input.id)?;
-        let node = self
+        let id: Uuid = parse_id("get_node", &input.id)?;
+        let node: Node = self
             .nodes
             .get(id)
             .await
-            .map_err(|error| report("get_node", &error))?;
+            .map_err(|error: Error| -> String { report("get_node", &error) })?;
         Ok(Json(node.into()))
     }
 
@@ -89,13 +89,13 @@ impl ToolServer {
         &self,
         Parameters(input): Parameters<SearchInput>,
     ) -> Result<Json<SearchOutput>, String> {
-        let request = SearchRequest::new(input.query, input.limit)
-            .map_err(|error| report("search", &error.into()))?;
-        let hits = self
+        let request: SearchRequest = SearchRequest::new(input.query, input.limit)
+            .map_err(|error: ValidationError| -> String { report("search", &error.into()) })?;
+        let hits: Vec<SearchHit> = self
             .search
             .search(request)
             .await
-            .map_err(|error| report("search", &error))?;
+            .map_err(|error: Error| -> String { report("search", &error) })?;
         tracing::info!(results = hits.len(), "search finished");
         Ok(Json(SearchOutput {
             results: hits.into_iter().map(Into::into).collect(),
@@ -105,12 +105,12 @@ impl ToolServer {
 
 /// The id of a node. Text that is not a UUID cannot belong to any node.
 pub(super) fn parse_id(tool: &'static str, id: &str) -> Result<Uuid, String> {
-    Uuid::parse_str(id).map_err(|_| report(tool, &Error::NodeNotFound))
+    Uuid::parse_str(id).map_err(|_: uuid::Error| -> String { report(tool, &Error::NodeNotFound) })
 }
 
 /// Logs failures of the server itself and returns the message for the client.
 pub(super) fn report(tool: &'static str, error: &Error) -> String {
-    let message = error.to_string();
+    let message: String = error.to_string();
     // The other variants are mistakes of the caller.
     if matches!(
         error,

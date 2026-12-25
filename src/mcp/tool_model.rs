@@ -2,6 +2,7 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use sqlx::types::chrono::{DateTime, Utc};
 
 use crate::graph::node_constants::{DEFAULT_NODE_TYPE, MAX_BODY_CHARS, MAX_TITLE_CHARS};
 use crate::graph::node_model::Node;
@@ -94,7 +95,9 @@ impl From<Node> for NodeOutput {
             revision: node.revision,
             created_at: node.created_at.to_rfc3339(),
             updated_at: node.updated_at.to_rfc3339(),
-            deleted_at: node.deleted_at.map(|time| time.to_rfc3339()),
+            deleted_at: node
+                .deleted_at
+                .map(|time: DateTime<Utc>| -> String { time.to_rfc3339() }),
         }
     }
 }

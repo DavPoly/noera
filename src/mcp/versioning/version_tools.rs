@@ -3,14 +3,15 @@
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::{tool, tool_router};
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 use super::version_constants::{
     GET_HISTORY_DESCRIPTION, REVERT_NODE_DESCRIPTION, UPDATE_NODE_DESCRIPTION,
 };
 use super::version_model::{GetHistoryInput, HistoryOutput, RevertNodeInput, UpdateNodeInput};
-use crate::common::errors::Error;
+use crate::common::errors::{Error, ValidationError};
 use crate::graph::node_model::Node;
-use crate::graph::versioning::version_model::{NodeEdit, Target};
+use crate::graph::versioning::version_model::{History, NodeEdit, Target};
 use crate::mcp::tool_model::SavedNodeOutput;
 use crate::mcp::tool_server::{ToolServer, parse_id, report};
 
@@ -21,7 +22,7 @@ fn changed(
     tool: &'static str,
     result: Result<Node, Error>,
 ) -> Result<Json<SavedNodeOutput>, String> {
-    let node = result.map_err(|error| report(tool, &error))?;
+    let node: Node = result.map_err(|error: Error| -> String { report(tool, &error) })?;
     tracing::info!(node_id = %node.id, revision = node.revision, tool, "node changed");
     Ok(Json(node.into()))
 }
@@ -44,12 +45,12 @@ impl ToolServer {
         Parameters(input): Parameters<UpdateNodeInput>,
         cancellation: CancellationToken,
     ) -> Result<Json<SavedNodeOutput>, String> {
-        let target = target("update_node", &input.id, input.expected_revision)?;
-        let edit = NodeEdit::new(input.title, input.body)
-            .map_err(|error| report("update_node", &error.into()))?;
-        let result = self
+        let target: Target = target("update_node", &input.id, input.expected_revision)?;
+        let edit: NodeEdit = NodeEdit::new(input.title, input.body)
+            .map_err(|error: ValidationError| -> String { report("update_node", &error.into()) })?;
+        let result: Result<Node, Error> = self
             .versions
-            .update(target, edit, || cancellation.is_cancelled())
+            .update(target, edit, || -> bool { cancellation.is_cancelled() })
             .await;
         changed("update_node", result)
     }
@@ -63,10 +64,12 @@ impl ToolServer {
         Parameters(input): Parameters<RevertNodeInput>,
         cancellation: CancellationToken,
     ) -> Result<Json<SavedNodeOutput>, String> {
-        let target = target("revert_node", &input.id, input.expected_revision)?;
-        let result = self
+        let target: Target = target("revert_node", &input.id, input.expected_revision)?;
+        let result: Result<Node, Error> = self
             .versions
-            .revert(target, input.revision, || cancellation.is_cancelled())
+            .revert(target, input.revision, || -> bool {
+                cancellation.is_cancelled()
+            })
             .await;
         changed("revert_node", result)
     }
@@ -79,12 +82,12 @@ impl ToolServer {
         &self,
         Parameters(input): Parameters<GetHistoryInput>,
     ) -> Result<Json<HistoryOutput>, String> {
-        let id = parse_id("get_history", &input.id)?;
-        let history = self
+        let id: Uuid = parse_id("get_history", &input.id)?;
+        let history: History = self
             .versions
             .history(id, input.revision)
             .await
-            .map_err(|error| report("get_history", &error))?;
+            .map_err(|error: Error| -> String { report("get_history", &error) })?;
         Ok(Json(history.into()))
     }
 }

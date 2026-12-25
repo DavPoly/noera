@@ -9,6 +9,7 @@ use std::sync::{Arc, Barrier};
 
 use noera::common::database::MIGRATOR;
 use noera::common::errors::{EmbeddingError, Error};
+use noera::graph::node_gateway;
 use noera::graph::node_model::{NewNode, Node};
 use noera::graph::node_service::NodeService;
 use noera::graph::versioning::version_gateway;
@@ -153,7 +154,7 @@ async fn snapshot_does_not_see_a_later_change(pool: PgPool) {
     let node: Node = save(&pool).await;
     let service: VersionService = VersionService::new(pool.clone(), Arc::new(WordEmbedder));
     let mut snapshot: Transaction<'static, Postgres> =
-        version_gateway::begin_snapshot(&pool).await.unwrap();
+        node_gateway::begin_snapshot(&pool).await.unwrap();
     let listed: Vec<VersionSummary> = version_gateway::list_versions(&mut snapshot, node.id, 2)
         .await
         .unwrap();

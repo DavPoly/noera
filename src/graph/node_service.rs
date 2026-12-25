@@ -7,7 +7,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::node_gateway::{self, NewChunk};
-use super::node_model::{ListRequest, NewNode, Node, NodeSummary};
+use super::node_model::{ListRequest, NewNode, Node, NodePage, NodeSummary};
 use crate::common::errors::{EmbeddingError, Error};
 use crate::retrieval::embedding::embedder::{Embedder, run_blocking};
 
@@ -88,16 +88,22 @@ impl NodeService {
             .ok_or(Error::NodeNotFound)
     }
 
-    /// One page of live or deleted nodes, the latest change first.
+    /// One page of live or deleted nodes, the latest change first, and the count of all of
+    /// them, both as of the same moment.
     ///
     /// # Errors
     ///
     /// Returns [`Error::UnknownNodeType`] or [`Error::Database`].
-    pub async fn list(&self, request: ListRequest) -> Result<Vec<NodeSummary>, Error> {
+    pub async fn list(&self, request: ListRequest) -> Result<NodePage, Error> {
         if let Some(node_type) = request.node_type() {
             self.check_type(node_type).await?;
         }
-        Ok(node_gateway::list_nodes(&self.pool, &request).await?)
+        let mut snapshot: Transaction<'static, Postgres> =
+            node_gateway::begin_snapshot(&self.pool).await?;
+        let nodes: Vec<NodeSummary> = node_gateway::list_nodes(&mut snapshot, &request).await?;
+        let total: i64 = node_gateway::count_nodes(&mut snapshot, &request).await?;
+        snapshot.commit().await?;
+        Ok(NodePage::new(&request, nodes, total))
     }
 
     async fn check_type(&self, node_type: &str) -> Result<(), Error> {

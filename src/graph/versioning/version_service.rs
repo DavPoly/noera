@@ -129,7 +129,7 @@ impl VersionService {
     /// [`Error::Database`].
     pub async fn history(&self, id: Uuid, revision: Option<i32>) -> Result<History, Error> {
         let mut snapshot: Transaction<'static, Postgres> =
-            version_gateway::begin_snapshot(&self.pool).await?;
+            node_gateway::begin_snapshot(&self.pool).await?;
         let versions: Vec<VersionSummary> =
             version_gateway::list_versions(&mut snapshot, id, MAX_HISTORY_VERSIONS).await?;
         let current_revision: i32 = versions.first().ok_or(Error::NodeNotFound)?.revision;

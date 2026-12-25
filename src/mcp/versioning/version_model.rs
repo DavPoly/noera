@@ -7,7 +7,7 @@ use sqlx::types::chrono::{DateTime, Utc};
 use crate::graph::node_constants::{
     DEFAULT_LIST_LIMIT, MAX_BODY_CHARS, MAX_LIST_LIMIT, MAX_TITLE_CHARS,
 };
-use crate::graph::node_model::NodeSummary;
+use crate::graph::node_model::{NodePage, NodeSummary};
 use crate::graph::versioning::version_model::{History, Version, VersionSummary};
 
 /// Input of `update_node`.
@@ -150,6 +150,20 @@ fn default_list_limit() -> u32 {
 pub struct ListNodesOutput {
     /// The nodes, the latest change first.
     pub nodes: Vec<ListedNodeOutput>,
+    /// Number of matching nodes over all pages.
+    pub total: i64,
+    /// Offset of the next page, or null on the last page.
+    pub next_offset: Option<u32>,
+}
+
+impl From<NodePage> for ListNodesOutput {
+    fn from(page: NodePage) -> Self {
+        Self {
+            nodes: page.nodes.into_iter().map(Into::into).collect(),
+            total: page.total,
+            next_offset: page.next_offset,
+        }
+    }
 }
 
 /// One node of a list.

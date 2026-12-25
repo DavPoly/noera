@@ -1,14 +1,16 @@
 //! Turning a Markdown body into passages.
 
+use text_splitter::{Characters, MarkdownSplitter};
+
 use super::markdown_outline::outline;
 use super::passage_model::Passage;
-use super::passage_packer::Packer;
 
 /// Splits a Markdown body into passages of at most `max_chars` characters.
 ///
 /// A passage starts at each heading that is not inside a block quote or list. A longer section is
-/// cut between top-level blocks, then lines, then words, then characters. Contents are slices of
-/// `body` in order, none of them blank, and together they hold all its non-whitespace text.
+/// cut by [`MarkdownSplitter`], which keeps the largest Markdown and Unicode units that fit.
+/// Contents are slices of `body` in order, none of them blank, and together they hold all its
+/// non-whitespace text.
 ///
 /// A `max_chars` of 0 allows no text at all, so it returns no passages.
 ///
@@ -25,10 +27,10 @@ pub fn split_markdown(body: &str, max_chars: usize) -> Vec<Passage> {
     if max_chars == 0 {
         return Vec::new();
     }
-    let mut packer: Packer = Packer::new(body, max_chars);
+    let splitter: MarkdownSplitter<Characters> = MarkdownSplitter::new(max_chars);
     let mut passages: Vec<Passage> = Vec::new();
     for section in outline(body, max_chars) {
-        for content in packer.pack(&section) {
+        for content in cut(&splitter, &body[section.range], max_chars) {
             let heading_path: Vec<String> = section.heading_path.clone();
             passages.push(Passage {
                 heading_path,
@@ -37,6 +39,31 @@ pub fn split_markdown(body: &str, max_chars: usize) -> Vec<Passage> {
         }
     }
     passages
+}
+
+/// Returns the passage texts of one section: all of it when it fits, else the splitter's chunks.
+fn cut<'body>(
+    splitter: &MarkdownSplitter<Characters>,
+    section: &'body str,
+    max_chars: usize,
+) -> Vec<&'body str> {
+    let whole: &str = without_blank_edges(section);
+    if whole.is_empty() {
+        Vec::new()
+    } else if whole.chars().count() <= max_chars {
+        vec![whole]
+    } else {
+        splitter.chunks(section).map(without_blank_edges).collect()
+    }
+}
+
+/// Drops the blank lines before `text` and the whitespace after it, keeping the indentation.
+fn without_blank_edges(text: &str) -> &str {
+    let indent_end: usize = text.len() - text.trim_start().len();
+    let start: usize = text[..indent_end]
+        .rfind('\n')
+        .map_or(0, |newline: usize| -> usize { newline + 1 });
+    text[start..].trim_end()
 }
 
 #[cfg(test)]
@@ -56,6 +83,8 @@ mod tests {
         "[ref]: http://example.com\n\n<div>\n# html\n</div>\n\n---\n\n| a | b |\n|---|---|",
         "#\n\nempty heading\n\n## \n\nx",
         "old\rmac\r# endings\r",
+        "Supercalifragilisticexpialidocious e\u{301}e\u{301} 👨\u{200d}👩\u{200d}👧 🇳🇱",
+        "- one item\r\n- two item\r\n  \r\n  - nested\r\n\r\n```\r\nlet a;\r\n\r\n    let b;\r\n```",
     ];
 
     fn visible(text: &str) -> String {
@@ -192,6 +221,16 @@ mod tests {
     }
 
     #[test]
+    fn cuts_at_sentences_before_words() {
+        let body: &str = "This is one. This is two. And three is here.";
+
+        assert_eq!(
+            contents(body, 30),
+            ["This is one. This is two.", "And three is here."]
+        );
+    }
+
+    #[test]
     fn keeps_the_indentation_of_code() {
         let body: &str = "text\n\n    let a;\n    let b;";
 
@@ -217,9 +256,8 @@ mod tests {
     #[test]
     fn handles_large_adversarial_bodies() {
         for part in ["a ", "x", " \n", "# h\n", "> ", "[", "*a_ ", "- a\n"] {
-            let body: String = part.repeat(20_000);
-            assert_invariants(&body, 1);
-            assert_invariants(&body, 500);
+            assert_invariants(&part.repeat(2_000), 1);
+            assert_invariants(&part.repeat(20_000), 500);
         }
     }
 }

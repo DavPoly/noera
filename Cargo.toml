@@ -28,6 +28,7 @@ sqlx = { version = "0.9", default-features = false, features = [
     "migrate",
     "macros",
 ] }
+text-splitter = { version = "0.33", default-features = false, features = ["markdown"] }
 thiserror = "2"
 tokenizers = { version = "1", default-features = false, features = ["convert", "regex"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

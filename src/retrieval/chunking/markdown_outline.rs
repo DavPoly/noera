@@ -1,4 +1,4 @@
-//! Finding the sections and top-level blocks of a Markdown body.
+//! Finding the sections of a Markdown body.
 
 use std::ops::Range;
 
@@ -9,29 +9,19 @@ use pulldown_cmark::{Event, HeadingLevel, OffsetIter, Options, Parser, Tag, TagE
 pub(super) struct Section {
     pub(super) heading_path: Vec<String>,
     pub(super) range: Range<usize>,
-    /// Adjoining ranges that together cover `range`, one per top-level block.
-    pub(super) blocks: Vec<Range<usize>>,
 }
 
 #[derive(Default)]
 struct OutlineBuilder {
     sections: Vec<Section>,
     current: Section,
-    block_start: usize,
     open_headings: Vec<(HeadingLevel, String)>,
     title: Option<String>,
 }
 
 impl OutlineBuilder {
-    fn end_block(&mut self, end: usize) {
-        if end > self.block_start {
-            self.current.blocks.push(self.block_start..end);
-            self.current.range.end = end;
-            self.block_start = end;
-        }
-    }
-
     fn start_section(&mut self, start: usize) {
+        self.current.range.end = start;
         let next: Section = Section {
             range: start..start,
             ..Section::default()
@@ -100,13 +90,9 @@ pub(super) fn outline(body: &str, max_title_chars: usize) -> Vec<Section> {
         },
     );
     for (event, range) in events {
-        if depth == 0 && matches!(event, Event::Start(_) | Event::Rule) {
-            let start: usize = line_start(body, range.start);
-            builder.end_block(start);
-            if matches!(event, Event::Start(Tag::Heading { .. })) {
-                builder.start_section(start);
-                builder.title = Some(String::new());
-            }
+        if depth == 0 && matches!(event, Event::Start(Tag::Heading { .. })) {
+            builder.start_section(line_start(body, range.start));
+            builder.title = Some(String::new());
         }
         match event {
             Event::Start(_) => depth += 1,
@@ -119,7 +105,6 @@ pub(super) fn outline(body: &str, max_title_chars: usize) -> Vec<Section> {
             _ => builder.add_title_text(&event),
         }
     }
-    builder.end_block(body.len());
     builder.start_section(body.len());
     builder.sections
 }

@@ -148,7 +148,16 @@ follow the most specific source, and prefer what the existing code already does.
 
 ## 11. Dependencies, dead code, and scope
 
-- Don't add a dependency for something small; prefer the standard library.
+- **Use a library for substantial problems, not small ones.** Prefer an
+  established library over your own code where correctness is hard or upkeep is
+  real: parsing formats, cryptography, dates and time zones, protocols, database
+  access.
+- Don't add a dependency for something small. If the language or its standard
+  library does it clearly in a few lines, write those lines: checking a short
+  name does not justify a regex library. Being in the dependency tree already is
+  not a reason to use it directly.
+- A general request to "use libraries" does not override the small-check rule;
+  an explicit request for a specific library does.
 - Pin/lock versions; remove unused dependencies.
 - Delete dead code, unused imports, unreachable branches, and unused config as
   you go — don't keep them "for later" (YAGNI).

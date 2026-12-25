@@ -181,8 +181,8 @@ mod tests {
     #[test]
     fn longest_title_and_body_are_accepted() {
         // Multi-byte characters show that the limits count characters, not bytes.
-        let title = "é".repeat(MAX_TITLE_CHARS);
-        let body = "é".repeat(MAX_BODY_CHARS);
+        let title: String = "é".repeat(MAX_TITLE_CHARS);
+        let body: String = "é".repeat(MAX_BODY_CHARS);
 
         assert!(new_note(&title, &body).is_ok());
     }
@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn blank_title_is_rejected() {
         for title in ["", "  \n"] {
-            let error = new_note(title, "body").err();
+            let error: Option<ValidationError> = new_note(title, "body").err();
 
             assert_eq!(error, Some(ValidationError::Blank { field: "title" }));
         }
@@ -203,8 +203,8 @@ mod tests {
 
     #[test]
     fn text_over_the_limit_is_rejected() {
-        let title = new_note(&"a".repeat(MAX_TITLE_CHARS + 1), "").err();
-        let body = new_note("a", &"a".repeat(MAX_BODY_CHARS + 1)).err();
+        let title: Option<ValidationError> = new_note(&"a".repeat(MAX_TITLE_CHARS + 1), "").err();
+        let body: Option<ValidationError> = new_note("a", &"a".repeat(MAX_BODY_CHARS + 1)).err();
 
         assert_eq!(
             title,
@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn nul_character_is_rejected() {
-        let error = new_note("a", "a\0b").err();
+        let error: Option<ValidationError> = new_note("a", "a\0b").err();
 
         assert_eq!(error, Some(ValidationError::NulCharacter { field: "body" }));
     }

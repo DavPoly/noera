@@ -2,6 +2,7 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use sqlx::types::chrono::{DateTime, Utc};
 
 use crate::graph::node_constants::{
     DEFAULT_LIST_LIMIT, MAX_BODY_CHARS, MAX_LIST_LIMIT, MAX_TITLE_CHARS,
@@ -177,7 +178,9 @@ impl From<NodeSummary> for ListedNodeOutput {
             title: node.title,
             revision: node.revision,
             updated_at: node.updated_at.to_rfc3339(),
-            deleted_at: node.deleted_at.map(|time| time.to_rfc3339()),
+            deleted_at: node
+                .deleted_at
+                .map(|time: DateTime<Utc>| -> String { time.to_rfc3339() }),
         }
     }
 }

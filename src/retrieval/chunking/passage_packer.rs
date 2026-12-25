@@ -14,10 +14,10 @@ enum Cut {
 
 /// The number of bytes taken by the blank lines at the start of `text`.
 fn blank_lines_len(text: &str) -> usize {
-    let indent_end = text.len() - text.trim_start().len();
+    let indent_end: usize = text.len() - text.trim_start().len();
     text[..indent_end]
         .rfind('\n')
-        .map_or(0, |newline| newline + 1)
+        .map_or(0, |newline: usize| -> usize { newline + 1 })
 }
 
 /// Collects adjoining pieces of one section into passage texts.
@@ -58,7 +58,7 @@ impl<'body> Packer<'body> {
     }
 
     fn fits(&self, range: &Range<usize>) -> bool {
-        let text = &self.body[range.clone()];
+        let text: &str = &self.body[range.clone()];
         text[blank_lines_len(text)..].trim_end().chars().count() <= self.max_chars
     }
 
@@ -67,9 +67,9 @@ impl<'body> Packer<'body> {
             self.take(range);
             return;
         }
-        let body = self.body;
-        let text = &body[range.clone()];
-        let mut start = range.start;
+        let body: &str = self.body;
+        let text: &str = &body[range.clone()];
+        let mut start: usize = range.start;
         match cut {
             Cut::Lines => {
                 for line in text.split_inclusive('\n') {
@@ -100,22 +100,26 @@ impl<'body> Packer<'body> {
     /// Appends a piece that fits on its own, starting a new passage when it does not fit the open
     /// one.
     fn take(&mut self, range: Range<usize>) {
-        let text = &self.body[range.clone()];
-        let kept = text.trim_end();
+        let text: &str = &self.body[range.clone()];
+        let kept: &str = text.trim_end();
         if kept.is_empty() {
             if self.open.is_some() {
                 self.open_chars += text.chars().count();
             }
             return;
         }
-        let end = range.start + kept.len();
-        let fits_open = self.open_chars + kept.chars().count() <= self.max_chars;
-        if let Some(open) = self.open.as_mut().filter(|_| fits_open) {
+        let end: usize = range.start + kept.len();
+        let fits_open: bool = self.open_chars + kept.chars().count() <= self.max_chars;
+        if let Some(open) = self
+            .open
+            .as_mut()
+            .filter(|_: &&mut Range<usize>| -> bool { fits_open })
+        {
             open.end = end;
             self.open_chars += text.chars().count();
         } else {
             self.close();
-            let skipped = blank_lines_len(text);
+            let skipped: usize = blank_lines_len(text);
             self.open = Some(range.start + skipped..end);
             self.open_chars = text[skipped..].chars().count();
         }

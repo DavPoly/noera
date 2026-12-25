@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, HeadingLevel, OffsetIter, Options, Parser, Tag, TagEnd};
 
 /// The text from one heading up to the next one.
 #[derive(Debug, Default)]
@@ -32,7 +32,7 @@ impl OutlineBuilder {
     }
 
     fn start_section(&mut self, start: usize) {
-        let next = Section {
+        let next: Section = Section {
             range: start..start,
             ..Section::default()
         };
@@ -41,21 +41,21 @@ impl OutlineBuilder {
     }
 
     fn end_heading(&mut self, level: HeadingLevel, max_title_chars: usize) {
-        let title = self.title.take().unwrap_or_default();
-        let title = title.trim().chars().take(max_title_chars).collect();
+        let title: String = self.title.take().unwrap_or_default();
+        let title: String = title.trim().chars().take(max_title_chars).collect();
         self.open_headings
-            .retain(|(open_level, _)| *open_level < level);
+            .retain(|(open_level, _): &(HeadingLevel, String)| -> bool { *open_level < level });
         self.open_headings.push((level, title));
         self.current.heading_path = self
             .open_headings
             .iter()
-            .filter(|(_, title)| !title.is_empty())
-            .map(|(_, title)| title.clone())
+            .filter(|(_, title): &&(HeadingLevel, String)| -> bool { !title.is_empty() })
+            .map(|(_, title): &(HeadingLevel, String)| -> String { title.clone() })
             .collect();
     }
 
     fn add_title_text(&mut self, event: &Event) {
-        let Some(title) = self.title.as_mut() else {
+        let Some(title): Option<&mut String> = self.title.as_mut() else {
             return;
         };
         match event {
@@ -68,7 +68,7 @@ impl OutlineBuilder {
 
 /// Moves a position back over the indentation of its line.
 fn line_start(body: &str, position: usize) -> usize {
-    let before = body[..position].trim_end_matches([' ', '\t']);
+    let before: &str = body[..position].trim_end_matches([' ', '\t']);
     if before.is_empty() || before.ends_with(['\n', '\r']) {
         before.len()
     } else {
@@ -80,7 +80,7 @@ fn line_start(body: &str, position: usize) -> usize {
 /// the text above it into a heading. It is looked for only there: further down, `---` is a rule,
 /// and reading a metadata block would hide the headings after it.
 fn front_matter_len(body: &str) -> usize {
-    let mut events =
+    let mut events: OffsetIter =
         Parser::new_ext(body, Options::ENABLE_YAML_STYLE_METADATA_BLOCKS).into_offset_iter();
     match events.next() {
         Some((Event::Start(Tag::MetadataBlock(_)), range)) if range.start == 0 => range.end,
@@ -91,15 +91,17 @@ fn front_matter_len(body: &str) -> usize {
 /// Splits `body` into sections. Only headings outside block quotes and lists start one, as other
 /// headings do not structure the document.
 pub(super) fn outline(body: &str, max_title_chars: usize) -> Vec<Section> {
-    let mut builder = OutlineBuilder::default();
-    let mut depth = 0_usize;
-    let text_start = front_matter_len(body);
-    let events = Parser::new(&body[text_start..])
-        .into_offset_iter()
-        .map(|(event, range)| (event, range.start + text_start..range.end + text_start));
+    let mut builder: OutlineBuilder = OutlineBuilder::default();
+    let mut depth: usize = 0_usize;
+    let text_start: usize = front_matter_len(body);
+    let events = Parser::new(&body[text_start..]).into_offset_iter().map(
+        |(event, range): (Event, Range<usize>)| -> (Event, Range<usize>) {
+            (event, range.start + text_start..range.end + text_start)
+        },
+    );
     for (event, range) in events {
         if depth == 0 && matches!(event, Event::Start(_) | Event::Rule) {
-            let start = line_start(body, range.start);
+            let start: usize = line_start(body, range.start);
             builder.end_block(start);
             if matches!(event, Event::Start(Tag::Heading { .. })) {
                 builder.start_section(start);

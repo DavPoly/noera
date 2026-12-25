@@ -45,8 +45,14 @@ impl ToolServer {
             .list()
             .await
             .map_err(|error: Error| -> String { report("list_types", &error) })?;
+        let relations: Vec<String> = self
+            .edges
+            .relations()
+            .await
+            .map_err(|error: Error| -> String { report("list_types", &error) })?;
         Ok(Json(ListTypesOutput {
             types: types.into_iter().map(Into::into).collect(),
+            relations,
         }))
     }
 }

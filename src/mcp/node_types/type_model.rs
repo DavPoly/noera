@@ -49,4 +49,6 @@ impl From<NodeType> for TypeOutput {
 pub struct ListTypesOutput {
     /// Every type, ordered by name.
     pub types: Vec<TypeOutput>,
+    /// Every relationship name used to connect nodes, in alphabetical order.
+    pub relations: Vec<String>,
 }

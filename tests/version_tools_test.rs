@@ -26,9 +26,12 @@ async fn create(client: &Client, title: &str, body: &str) -> Value {
 }
 
 async fn found_ids(client: &Client, query: &str) -> Vec<Value> {
-    let found = output(call(client, "search", json!({ "query": query })).await);
-    let results = found["results"].as_array().unwrap();
-    results.iter().map(|hit| hit["node_id"].clone()).collect()
+    let found: Value = output(call(client, "search", json!({ "query": query })).await);
+    let results: &Vec<Value> = found["results"].as_array().unwrap();
+    results
+        .iter()
+        .map(|hit: &Value| -> Value { hit["node_id"].clone() })
+        .collect()
 }
 
 async fn read(client: &Client, id: &Value) -> Value {
@@ -92,10 +95,10 @@ async fn stale_revision_is_refused_and_changes_nothing(pool: PgPool) {
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn deleted_note_leaves_search_until_restored(pool: PgPool) {
-    let client = connect(pool).await;
-    let id = create(&client, "Boiler", "Serviced").await;
+    let client: Client = connect(pool).await;
+    let id: Value = create(&client, "Boiler", "Serviced").await;
 
-    let deleted = output(
+    let deleted: Value = output(
         call(
             &client,
             "delete_node",
@@ -107,8 +110,8 @@ async fn deleted_note_leaves_search_until_restored(pool: PgPool) {
     assert_eq!(deleted["revision"], 2);
     assert!(found_ids(&client, "boiler").await.is_empty());
     assert_ne!(read(&client, &id).await["deleted_at"], Value::Null);
-    let repeated = json!({ "id": id, "expected_revision": 2 });
-    let message = error_text(&call(&client, "delete_node", repeated).await);
+    let repeated: Value = json!({ "id": id, "expected_revision": 2 });
+    let message: String = error_text(&call(&client, "delete_node", repeated).await);
     assert!(message.contains("already deleted"), "{message}");
     assert!(!message.contains("restore_node"), "{message}");
     for (tool, arguments) in [
@@ -121,10 +124,10 @@ async fn deleted_note_leaves_search_until_restored(pool: PgPool) {
             json!({ "id": id, "expected_revision": 2, "revision": 1 }),
         ),
     ] {
-        let message = error_text(&call(&client, tool, arguments).await);
+        let message: String = error_text(&call(&client, tool, arguments).await);
         assert!(message.contains("restore_node"), "{tool}: {message}");
     }
-    let restore = json!({ "id": id, "expected_revision": 2 });
+    let restore: Value = json!({ "id": id, "expected_revision": 2 });
     assert_eq!(
         output(call(&client, "restore_node", restore).await)["revision"],
         3
@@ -133,8 +136,8 @@ async fn deleted_note_leaves_search_until_restored(pool: PgPool) {
         found_ids(&client, "boiler").await,
         std::slice::from_ref(&id)
     );
-    let again = json!({ "id": id, "expected_revision": 3 });
-    let message = error_text(&call(&client, "restore_node", again).await);
+    let again: Value = json!({ "id": id, "expected_revision": 3 });
+    let message: String = error_text(&call(&client, "restore_node", again).await);
     assert!(message.contains("not deleted"), "{message}");
 }
 
@@ -283,23 +286,26 @@ async fn change_that_lands_while_another_embeds_wins(pool: PgPool) {
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn delete_that_lands_while_an_update_embeds_wins(pool: PgPool) {
-    let client = connect(pool.clone()).await;
-    let id = create(&client, "Cake", "Lemon").await;
-    let (embedder, has_started, release) = HeldEmbedder::new();
-    let slow = connect_with(pool, embedder).await;
-    let arguments = object!({ "id": id.clone(), "expected_revision": 1, "body": "Slow" });
-    let pending = tokio::spawn(async move { call(&slow, "update_node", arguments.into()).await });
-    tokio::task::spawn_blocking(move || has_started.recv().unwrap())
+    let client: Client = connect(pool.clone()).await;
+    let id: Value = create(&client, "Cake", "Lemon").await;
+    let (embedder, has_started, release): (Arc<HeldEmbedder>, Receiver<()>, Sender<()>) =
+        HeldEmbedder::new();
+    let slow: Client = connect_with(pool, embedder).await;
+    let arguments: JsonObject =
+        object!({ "id": id.clone(), "expected_revision": 1, "body": "Slow" });
+    let pending: JoinHandle<CallToolResult> =
+        tokio::spawn(async move { call(&slow, "update_node", arguments.into()).await });
+    tokio::task::spawn_blocking(move || -> () { has_started.recv().unwrap() })
         .await
         .unwrap();
 
-    let delete = json!({ "id": id, "expected_revision": 1 });
+    let delete: Value = json!({ "id": id, "expected_revision": 1 });
     output(call(&client, "delete_node", delete).await);
     release.send(()).unwrap();
 
-    let message = error_text(&pending.await.unwrap());
+    let message: String = error_text(&pending.await.unwrap());
     assert!(message.contains("revision 2"), "{message}");
-    let node = read(&client, &id).await;
+    let node: Value = read(&client, &id).await;
     assert_eq!(
         (&node["body"], &node["revision"]),
         (&"Lemon".into(), &2.into())

@@ -67,10 +67,10 @@ impl ToolServer {
         Parameters(input): Parameters<ChangeStateInput>,
         cancellation: CancellationToken,
     ) -> Result<Json<SavedNodeOutput>, String> {
-        let target = target("delete_node", &input.id, input.expected_revision)?;
-        let result = self
+        let target: Target = target("delete_node", &input.id, input.expected_revision)?;
+        let result: Result<Node, Error> = self
             .versions
-            .delete(target, || cancellation.is_cancelled())
+            .delete(target, || -> bool { cancellation.is_cancelled() })
             .await;
         changed("delete_node", result)
     }
@@ -84,10 +84,10 @@ impl ToolServer {
         Parameters(input): Parameters<ChangeStateInput>,
         cancellation: CancellationToken,
     ) -> Result<Json<SavedNodeOutput>, String> {
-        let target = target("restore_node", &input.id, input.expected_revision)?;
-        let result = self
+        let target: Target = target("restore_node", &input.id, input.expected_revision)?;
+        let result: Result<Node, Error> = self
             .versions
-            .restore(target, || cancellation.is_cancelled())
+            .restore(target, || -> bool { cancellation.is_cancelled() })
             .await;
         changed("restore_node", result)
     }

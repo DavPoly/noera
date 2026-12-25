@@ -108,7 +108,7 @@ async fn cancelled_changes_save_nothing(pool: PgPool) {
     let updated: Result<Node, Error> = service
         .update(target, new_body(), || -> bool { true })
         .await;
-    let deleted = service.delete(target, || true).await;
+    let deleted: Result<Node, Error> = service.delete(target, || -> bool { true }).await;
 
     assert!(matches!(updated, Err(Error::Cancelled)));
     assert!(matches!(deleted, Err(Error::Cancelled)));

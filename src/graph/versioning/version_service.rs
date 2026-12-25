@@ -165,7 +165,7 @@ impl VersionService {
         is_cancelled: impl Fn() -> bool + Send,
     ) -> Result<Node, Error> {
         let embedding: Vector = embed_document(&self.embedder, title.clone(), body.clone()).await?;
-        let change = Change::Rewrite {
+        let change: Change = Change::Rewrite {
             title,
             body,
             embedding,
@@ -185,16 +185,18 @@ impl VersionService {
         let current: Node = version_gateway::lock_node(&mut transaction, target.id)
             .await?
             .ok_or(Error::NodeNotFound)?;
-        let required = match change {
+        let required: RequiredState = match change {
             Change::Restore => RequiredState::Deleted,
             Change::Rewrite { .. } | Change::Delete => RequiredState::Live,
         };
-        check_state(&current, target.expected_revision, required).map_err(|error| {
-            match (error, &change) {
-                (Error::NodeDeleted, Change::Delete) => Error::NodeAlreadyDeleted,
-                (error, _) => error,
-            }
-        })?;
+        check_state(&current, target.expected_revision, required).map_err(
+            |error: Error| -> Error {
+                match (error, &change) {
+                    (Error::NodeDeleted, Change::Delete) => Error::NodeAlreadyDeleted,
+                    (error, _) => error,
+                }
+            },
+        )?;
         version_gateway::archive_node(&mut transaction, target.id).await?;
         let saved: Node = self.write(&mut transaction, target, change).await?;
         if is_cancelled() {
@@ -211,7 +213,7 @@ impl VersionService {
         target: Target,
         change: Change,
     ) -> Result<Node, sqlx::Error> {
-        let (title, body, embedding) = match change {
+        let (title, body, embedding): (String, String, Vector) = match change {
             Change::Delete => {
                 return version_gateway::set_deleted(connection, target.id, true).await;
             }

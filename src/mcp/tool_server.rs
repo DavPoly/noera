@@ -19,6 +19,7 @@ use super::tool_model::{
 use crate::common::errors::{EmbeddingError, Error, ValidationError};
 use crate::graph::node_model::{NewNode, Node};
 use crate::graph::node_service::NodeService;
+use crate::graph::node_types::type_service::TypeService;
 use crate::graph::versioning::version_service::VersionService;
 use crate::retrieval::embedding::embedder::Embedder;
 use crate::retrieval::search::search_model::{SearchHit, SearchRequest};
@@ -29,6 +30,7 @@ use crate::retrieval::search::search_service::SearchService;
 pub struct ToolServer {
     pub(super) nodes: NodeService,
     pub(super) versions: VersionService,
+    pub(super) types: TypeService,
     search: SearchService,
 }
 
@@ -40,6 +42,7 @@ impl ToolServer {
         Self {
             nodes: NodeService::new(pool.clone(), Arc::clone(&embedder)),
             versions: VersionService::new(pool.clone(), Arc::clone(&embedder)),
+            types: TypeService::new(pool.clone()),
             search: SearchService::new(pool, embedder),
         }
     }
@@ -121,7 +124,9 @@ pub(super) fn report(tool: &'static str, error: &Error) -> String {
     message
 }
 
-#[tool_handler(router = (Self::tool_router() + Self::version_router()))]
+#[tool_handler(
+    router = (Self::tool_router() + Self::version_router() + Self::type_router())
+)]
 impl ServerHandler for ToolServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())

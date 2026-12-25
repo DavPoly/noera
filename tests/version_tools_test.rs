@@ -18,7 +18,7 @@ use rmcp::object;
 use rmcp::service::{PeerRequestOptions, RequestHandle, RoleClient};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use support::mcp_client::{Client, HeldEmbedder, call, connect, connect_with, output};
+use support::mcp_client::{Client, HeldEmbedder, call, connect, connect_with, error_text, output};
 use tokio::task::JoinHandle;
 
 async fn create(client: &Client, title: &str, body: &str) -> Value {
@@ -37,11 +37,6 @@ async fn found_ids(client: &Client, query: &str) -> Vec<Value> {
 
 async fn read(client: &Client, id: &Value) -> Value {
     output(call(client, "get_node", json!({ "id": id })).await)
-}
-
-fn error_text(result: &CallToolResult) -> String {
-    assert_eq!(result.is_error, Some(true));
-    result.content[0].as_text().unwrap().text.clone()
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]

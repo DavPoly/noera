@@ -74,10 +74,12 @@ async fn every_tool_publishes_a_description_and_schemas(pool: PgPool) {
         names,
         [
             "create_node",
+            "define_type",
             "delete_node",
             "get_history",
             "get_node",
             "list_nodes",
+            "list_types",
             "restore_node",
             "revert_node",
             "search",
@@ -106,6 +108,13 @@ async fn every_tool_publishes_a_description_and_schemas(pool: PgPool) {
             tool.description.is_some() && tool.output_schema.is_some()
         })
     );
+    for tool in &tools {
+        assert!(
+            tool.input_schema.contains_key("properties"),
+            "{}",
+            tool.name
+        );
+    }
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]

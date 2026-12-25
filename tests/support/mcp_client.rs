@@ -74,3 +74,9 @@ pub fn output(result: CallToolResult) -> Value {
     assert_ne!(result.is_error, Some(true), "{:?}", result.content);
     result.structured_content.unwrap()
 }
+
+/// The message of a call that was refused.
+pub fn error_text(result: &CallToolResult) -> String {
+    assert_eq!(result.is_error, Some(true));
+    result.content[0].as_text().unwrap().text.clone()
+}

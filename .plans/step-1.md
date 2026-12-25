@@ -136,9 +136,10 @@ Tools:
 - `get_history {id, revision?}`: returns `current_revision` and `versions`
   (revision, title, updated_at, deleted), newest first, at most 100, the
   current one included. With `revision`, also `version` with that body
-- `list_nodes {type?, deleted = false, limit = 20 (max 100), offset = 0}`:
-  `deleted = true` lists only deleted nodes. Newest change first. Returns id,
-  type, title, revision, updated_at, deleted_at
+- `list_nodes {type?, deleted = false}`: `deleted = true` lists only deleted
+  nodes. Newest change first, at most 500, no paging. Returns `nodes` (id,
+  type, title, revision, updated_at, deleted_at) and `total`, the count of all
+  matches
 
 `update_node`, `delete_node` and `revert_node` are marked destructive. Logs
 hold ids, never content. Server instructions and tool descriptions are
@@ -171,3 +172,7 @@ Files: T4 owns `Cargo.toml`, `Cargo.lock`, `src/retrieval/mod.rs` and
 - YAML front matter is read as metadata only at the start of a note.
 - `list_nodes` refuses an unknown type; `revert_node` accepts only an earlier
   revision.
+
+## Later
+
+- Filters for listing notes (for example by date or text). Not needed now.

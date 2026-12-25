@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
-use noera::graph::node_constants::MAX_LIST_LIMIT;
+use noera::graph::node_constants::MAX_LISTED_NODES;
 use noera::graph::versioning::version_constants::MAX_HISTORY_VERSIONS;
 use rmcp::model::{
     CallToolRequest, CallToolRequestParams, CallToolResult, ClientRequest, JsonObject,
@@ -230,7 +230,7 @@ async fn history_is_cut_at_the_version_limit(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
-async fn list_filters_by_state_and_type_and_pages(pool: PgPool) {
+async fn list_filters_by_state_and_type_newest_first(pool: PgPool) {
     let client: Client = connect(pool).await;
     let first: Value = create(&client, "First", "").await;
     let second: Value = create(&client, "Second", "").await;
@@ -248,9 +248,7 @@ async fn list_filters_by_state_and_type_and_pages(pool: PgPool) {
 
     for (arguments, expected) in [
         (json!({}), vec![&first, &third]),
-        (json!({ "type": "note", "limit": 1 }), vec![&first]),
-        (json!({ "limit": 1, "offset": 1 }), vec![&third]),
-        (json!({ "offset": 2 }), vec![]),
+        (json!({ "type": "note" }), vec![&first, &third]),
         (json!({ "deleted": true }), vec![&second]),
     ] {
         let listed: Value = output(call(&client, "list_nodes", arguments.clone()).await);
@@ -265,41 +263,28 @@ async fn list_filters_by_state_and_type_and_pages(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
-async fn list_counts_all_matches_and_points_to_the_next_page(pool: PgPool) {
-    sqlx::raw_sql(
-        "INSERT INTO node_types (name, description) VALUES ('task', 'Something to do'); \
-         INSERT INTO nodes (node_type, title, body, deleted_at) VALUES \
-         ('note', 'a', '', NULL), ('note', 'b', '', NULL), ('note', 'c', '', NULL), \
-         ('note', 'd', '', NULL), ('task', 'e', '', NULL), ('note', 'f', '', now())",
+async fn list_stops_at_the_cap_and_counts_all_matches(pool: PgPool) {
+    // Title 1 is the newest; the last one is the only node past the cap.
+    sqlx::query(
+        "INSERT INTO nodes (node_type, title, body, updated_at) \
+         SELECT 'note', n::text, '', now() - make_interval(secs => n) \
+         FROM generate_series(1, $1) AS n",
     )
+    .bind(i64::from(MAX_LISTED_NODES) + 1)
     .execute(&pool)
     .await
     .unwrap();
     let client: Client = connect(pool).await;
 
-    for (arguments, length, total, next_offset) in [
-        (json!({ "limit": 2, "offset": 2 }), 2, 5, json!(4)),
-        (json!({ "limit": 5 }), 5, 5, Value::Null),
-        (json!({ "limit": 2, "offset": 9 }), 0, 5, Value::Null),
-        (json!({ "type": "note", "limit": 3 }), 3, 4, json!(3)),
-        (json!({ "type": "task" }), 1, 1, Value::Null),
-        (json!({ "deleted": true }), 1, 1, Value::Null),
-        (
-            json!({ "type": "task", "deleted": true }),
-            0,
-            0,
-            Value::Null,
-        ),
-    ] {
-        let listed: Value = output(call(&client, "list_nodes", arguments.clone()).await);
-        let nodes: &Vec<Value> = listed["nodes"].as_array().unwrap();
+    let listed: Value = output(call(&client, "list_nodes", json!({})).await);
 
-        assert_eq!(
-            (nodes.len(), &listed["total"], &listed["next_offset"]),
-            (length, &json!(total), &next_offset),
-            "{arguments}"
-        );
-    }
+    let nodes: &Vec<Value> = listed["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), MAX_LISTED_NODES as usize);
+    assert_eq!(
+        (&nodes[0]["title"], &nodes[nodes.len() - 1]["title"]),
+        (&"1".into(), &MAX_LISTED_NODES.to_string().into())
+    );
+    assert_eq!(listed["total"], MAX_LISTED_NODES + 1);
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
@@ -323,8 +308,6 @@ async fn broken_inputs_are_reported_as_tool_errors(pool: PgPool) {
             json!({ "id": "not-a-uuid", "expected_revision": 1 }),
         ),
         ("get_history", json!({ "id": unknown })),
-        ("list_nodes", json!({ "limit": 0 })),
-        ("list_nodes", json!({ "limit": MAX_LIST_LIMIT + 1 })),
         ("list_nodes", json!({ "type": "recipe" })),
     ] {
         let result: CallToolResult = call(&client, tool, arguments.clone()).await;

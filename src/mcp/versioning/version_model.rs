@@ -4,10 +4,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sqlx::types::chrono::{DateTime, Utc};
 
-use crate::graph::node_constants::{
-    DEFAULT_LIST_LIMIT, MAX_BODY_CHARS, MAX_LIST_LIMIT, MAX_TITLE_CHARS,
-};
-use crate::graph::node_model::{NodePage, NodeSummary};
+use crate::graph::node_constants::{MAX_BODY_CHARS, MAX_TITLE_CHARS};
+use crate::graph::node_model::{NodeList, NodeSummary};
 use crate::graph::versioning::version_model::{History, Version, VersionSummary};
 
 /// Input of `update_node`.
@@ -132,17 +130,6 @@ pub struct ListNodesInput {
     /// List the deleted nodes instead of the live ones.
     #[serde(default)]
     pub deleted: bool,
-    /// Largest number of nodes.
-    #[serde(default = "default_list_limit")]
-    #[schemars(range(min = 1, max = MAX_LIST_LIMIT))]
-    pub limit: u32,
-    /// Number of nodes to skip.
-    #[serde(default)]
-    pub offset: u32,
-}
-
-fn default_list_limit() -> u32 {
-    DEFAULT_LIST_LIMIT
 }
 
 /// Output of `list_nodes`.
@@ -150,18 +137,15 @@ fn default_list_limit() -> u32 {
 pub struct ListNodesOutput {
     /// The nodes, the latest change first.
     pub nodes: Vec<ListedNodeOutput>,
-    /// Number of matching nodes over all pages.
+    /// Number of matching nodes, including those left out.
     pub total: i64,
-    /// Offset of the next page, or null on the last page.
-    pub next_offset: Option<u32>,
 }
 
-impl From<NodePage> for ListNodesOutput {
-    fn from(page: NodePage) -> Self {
+impl From<NodeList> for ListNodesOutput {
+    fn from(list: NodeList) -> Self {
         Self {
-            nodes: page.nodes.into_iter().map(Into::into).collect(),
-            total: page.total,
-            next_offset: page.next_offset,
+            nodes: list.nodes.into_iter().map(Into::into).collect(),
+            total: list.total,
         }
     }
 }

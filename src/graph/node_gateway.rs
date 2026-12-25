@@ -4,6 +4,7 @@ use pgvector::Vector;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
+use super::node_constants::MAX_LISTED_NODES;
 use super::node_model::{ListRequest, NewNode, Node, NodeSummary};
 
 /// Names of all node types, in alphabetical order.
@@ -116,7 +117,7 @@ pub async fn begin_snapshot(pool: &PgPool) -> Result<Transaction<'static, Postgr
         .await
 }
 
-/// One page of live or deleted nodes, the latest change first.
+/// Live or deleted nodes, the latest change first, at most [`MAX_LISTED_NODES`].
 ///
 /// # Errors
 ///
@@ -128,17 +129,16 @@ pub async fn list_nodes(
     sqlx::query_as(
         "SELECT id, node_type, title, revision, updated_at, deleted_at FROM nodes \
          WHERE (deleted_at IS NOT NULL) = $1 AND ($2::text IS NULL OR node_type = $2) \
-         ORDER BY updated_at DESC, id LIMIT $3 OFFSET $4",
+         ORDER BY updated_at DESC, id LIMIT $3",
     )
     .bind(request.deleted())
     .bind(request.node_type())
-    .bind(i64::from(request.limit()))
-    .bind(i64::from(request.offset()))
+    .bind(i64::from(MAX_LISTED_NODES))
     .fetch_all(connection)
     .await
 }
 
-/// How many nodes a listing covers over all its pages.
+/// How many nodes match a listing, without the cap.
 ///
 /// # Errors
 ///

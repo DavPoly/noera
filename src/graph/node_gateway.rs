@@ -1,4 +1,4 @@
-//! SQL for node types, nodes and their chunks.
+//! SQL for nodes and their chunks.
 
 use pgvector::Vector;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
@@ -6,17 +6,6 @@ use uuid::Uuid;
 
 use super::node_constants::MAX_LISTED_NODES;
 use super::node_model::{ListRequest, NewNode, Node, NodeSummary};
-
-/// Names of all node types, in alphabetical order.
-///
-/// # Errors
-///
-/// Returns an error when the query fails.
-pub async fn list_node_types(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT name FROM node_types ORDER BY name")
-        .fetch_all(pool)
-        .await
-}
 
 /// Inserts a node and returns it as stored.
 ///

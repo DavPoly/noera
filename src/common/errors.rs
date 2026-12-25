@@ -63,6 +63,14 @@ pub enum ValidationError {
         /// Name of the input.
         field: &'static str,
     },
+    /// A type name that is not short lowercase snake case.
+    #[error(
+        "name must be 1 to {max} characters of a-z, 0-9 and underscore, starting with a letter"
+    )]
+    InvalidTypeName {
+        /// Largest allowed number of characters.
+        max: usize,
+    },
     /// A change that names no new value.
     #[error("nothing to change; give `title`, `body` or both")]
     NothingToChange,
@@ -85,11 +93,17 @@ pub enum Error {
     #[error(transparent)]
     Validation(#[from] ValidationError),
     /// The node type does not exist.
-    #[error("unknown node type; use one of: {known}")]
+    #[error(
+        "unknown node type; use one of: {known}; `list_types` describes them and \
+         `define_type` adds one"
+    )]
     UnknownNodeType {
         /// Comma-separated list of the types that exist.
         known: String,
     },
+    /// A type with this name is already defined.
+    #[error("a type with this name already exists; nothing was changed; see `list_types`")]
+    NodeTypeExists,
     /// The client gave up on the request before anything was saved.
     #[error("the request was cancelled; nothing was saved")]
     Cancelled,

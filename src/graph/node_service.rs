@@ -8,6 +8,8 @@ use uuid::Uuid;
 
 use super::node_gateway::{self, NewChunk};
 use super::node_model::{ListRequest, NewNode, Node, NodeList, NodeSummary};
+use super::node_types::type_gateway;
+use super::node_types::type_model::NodeType;
 use crate::common::errors::{EmbeddingError, Error};
 use crate::retrieval::embedding::embedder::{Embedder, run_blocking};
 
@@ -107,7 +109,11 @@ impl NodeService {
     }
 
     async fn check_type(&self, node_type: &str) -> Result<(), Error> {
-        let known: Vec<String> = node_gateway::list_node_types(&self.pool).await?;
+        let known: Vec<String> = type_gateway::list_types(&self.pool)
+            .await?
+            .into_iter()
+            .map(|known_type: NodeType| -> String { known_type.name })
+            .collect();
         if known
             .iter()
             .any(|name: &String| -> bool { name == node_type })

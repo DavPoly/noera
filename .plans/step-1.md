@@ -162,8 +162,9 @@ Files: T4 owns `Cargo.toml`, `Cargo.lock`, `src/retrieval/mod.rs` and
 
 ## Pull request 3: interfaces
 
-Part 3a, `feat/note-types`: categories that notes can be saved under. No new
-migration.
+Part 3a: categories that notes can be saved under. No new migration. It ships
+as two pull requests, merged in order: `feat/type-storage` (storage and rules),
+then `feat/type-tools` (`define_type` and `list_types`).
 
 - `define_type {name, description}` returns name and description. `name` is
   lowercase snake_case starting with a letter, 1 to 50 characters;

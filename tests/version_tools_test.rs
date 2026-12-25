@@ -265,6 +265,44 @@ async fn list_filters_by_state_and_type_and_pages(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn list_counts_all_matches_and_points_to_the_next_page(pool: PgPool) {
+    sqlx::raw_sql(
+        "INSERT INTO node_types (name, description) VALUES ('task', 'Something to do'); \
+         INSERT INTO nodes (node_type, title, body, deleted_at) VALUES \
+         ('note', 'a', '', NULL), ('note', 'b', '', NULL), ('note', 'c', '', NULL), \
+         ('note', 'd', '', NULL), ('task', 'e', '', NULL), ('note', 'f', '', now())",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let client: Client = connect(pool).await;
+
+    for (arguments, length, total, next_offset) in [
+        (json!({ "limit": 2, "offset": 2 }), 2, 5, json!(4)),
+        (json!({ "limit": 5 }), 5, 5, Value::Null),
+        (json!({ "limit": 2, "offset": 9 }), 0, 5, Value::Null),
+        (json!({ "type": "note", "limit": 3 }), 3, 4, json!(3)),
+        (json!({ "type": "task" }), 1, 1, Value::Null),
+        (json!({ "deleted": true }), 1, 1, Value::Null),
+        (
+            json!({ "type": "task", "deleted": true }),
+            0,
+            0,
+            Value::Null,
+        ),
+    ] {
+        let listed: Value = output(call(&client, "list_nodes", arguments.clone()).await);
+        let nodes: &Vec<Value> = listed["nodes"].as_array().unwrap();
+
+        assert_eq!(
+            (nodes.len(), &listed["total"], &listed["next_offset"]),
+            (length, &json!(total), &next_offset),
+            "{arguments}"
+        );
+    }
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn broken_inputs_are_reported_as_tool_errors(pool: PgPool) {
     let client: Client = connect(pool).await;
     let id: Value = create(&client, "Cake", "").await;

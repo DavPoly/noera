@@ -170,6 +170,34 @@ pub struct NodeSummary {
     pub deleted_at: Option<DateTime<Utc>>,
 }
 
+/// One page of a listing.
+#[derive(Debug, Clone)]
+pub struct NodePage {
+    /// The nodes of this page.
+    pub nodes: Vec<NodeSummary>,
+    /// How many nodes the listing covers over all its pages.
+    pub total: i64,
+    /// Offset of the next page, or `None` on the last one.
+    pub next_offset: Option<u32>,
+}
+
+impl NodePage {
+    /// The page that `request` asked for. `nodes` and `total` must be read from the same
+    /// state of the database.
+    #[must_use]
+    pub fn new(request: &ListRequest, nodes: Vec<NodeSummary>, total: i64) -> Self {
+        let next_offset: Option<u32> = request
+            .offset
+            .checked_add(request.limit)
+            .filter(|next: &u32| -> bool { i64::from(*next) < total });
+        Self {
+            nodes,
+            total,
+            next_offset,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

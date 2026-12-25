@@ -1,7 +1,7 @@
 //! SQL for node types, nodes and their chunks.
 
 use pgvector::Vector;
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::node_model::{ListRequest, NewNode, Node, NodeSummary};
@@ -106,13 +106,23 @@ pub async fn find_node(pool: &PgPool, id: Uuid) -> Result<Option<Node>, sqlx::Er
     .await
 }
 
+/// A read-only transaction in which every query sees the database as the first one did.
+///
+/// # Errors
+///
+/// Returns an error when the transaction cannot be started.
+pub async fn begin_snapshot(pool: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    pool.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .await
+}
+
 /// One page of live or deleted nodes, the latest change first.
 ///
 /// # Errors
 ///
 /// Returns an error when the query fails.
 pub async fn list_nodes(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     request: &ListRequest,
 ) -> Result<Vec<NodeSummary>, sqlx::Error> {
     sqlx::query_as(
@@ -124,6 +134,25 @@ pub async fn list_nodes(
     .bind(request.node_type())
     .bind(i64::from(request.limit()))
     .bind(i64::from(request.offset()))
-    .fetch_all(pool)
+    .fetch_all(connection)
+    .await
+}
+
+/// How many nodes a listing covers over all its pages.
+///
+/// # Errors
+///
+/// Returns an error when the query fails.
+pub async fn count_nodes(
+    connection: &mut PgConnection,
+    request: &ListRequest,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM nodes \
+         WHERE (deleted_at IS NOT NULL) = $1 AND ($2::text IS NULL OR node_type = $2)",
+    )
+    .bind(request.deleted())
+    .bind(request.node_type())
+    .fetch_one(connection)
     .await
 }

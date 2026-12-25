@@ -56,8 +56,9 @@ their bodies. Use `search` to find nodes by meaning; use this to browse them or 
 deleted ones. Input, all optional: `type` (only nodes of that type), `deleted` (default \
 false; true lists only deleted nodes), `limit` (1 to 100, default 20) and `offset` (number \
 of nodes to skip, default 0). Returns `nodes`, each with `id`, `type`, `title`, `revision`, \
-`updated_at` and `deleted_at` (null for a live node); times are RFC 3339 in UTC. Fewer nodes \
-than `limit` means there are no more. Changes nothing. Fails when a limit is broken, the type \
+`updated_at` and `deleted_at` (null for a live node); times are RFC 3339 in UTC. Also returns \
+`total`, the number of nodes that match `type` and `deleted` over all pages, and \
+`next_offset`, the `offset` of the next page, null on the last page. Changes nothing. Fails when a limit is broken, the type \
 is unknown or the database is unreachable. \
 Example: {\"deleted\": true, \"limit\": 10}";
 

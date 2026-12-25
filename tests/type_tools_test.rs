@@ -50,15 +50,23 @@ async fn refused_definitions_are_reported_as_tool_errors(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
-async fn published_schema_holds_the_type_name_pattern(pool: PgPool) {
+async fn published_schema_states_the_type_name_rules(pool: PgPool) {
     let client: Client = connect(pool).await;
 
     let tools: Vec<Tool> = client.list_all_tools().await.unwrap();
 
-    let pattern: Option<&Value> = tools
+    let name: Option<&Value> = tools
         .iter()
         .find(|tool: &&Tool| -> bool { tool.name == "define_type" })
         .and_then(|tool: &Tool| -> Option<&Value> { tool.input_schema.get("properties") })
-        .map(|properties: &Value| -> &Value { &properties["name"]["pattern"] });
-    assert_eq!(pattern, Some(&json!("^[a-z][a-z0-9_]{0,49}$")));
+        .map(|properties: &Value| -> &Value { &properties["name"] });
+    assert_eq!(
+        name,
+        Some(&json!({
+            "description": "Name of the type: only `a-z`, `0-9` and `_`, starting with a letter.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50
+        }))
+    );
 }

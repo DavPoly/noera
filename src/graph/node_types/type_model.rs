@@ -1,18 +1,8 @@
 //! Shapes of node types and the validation of new ones.
 
-use std::sync::LazyLock;
-
-use regex::Regex;
-
-use super::type_constants::{MAX_TYPE_DESCRIPTION_CHARS, MAX_TYPE_NAME_CHARS, TYPE_NAME_PATTERN};
+use super::type_constants::{MAX_TYPE_DESCRIPTION_CHARS, MAX_TYPE_NAME_CHARS};
 use crate::common::errors::ValidationError;
 use crate::common::validation::check_text;
-
-// The pattern is a constant and the tests compile it, so a failure is a programming error.
-#[allow(clippy::expect_used)]
-static TYPE_NAME_REGEX: LazyLock<Regex> = LazyLock::new(|| -> Regex {
-    Regex::new(&TYPE_NAME_PATTERN).expect("TYPE_NAME_PATTERN is a valid regex")
-});
 
 /// A category of nodes.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
@@ -32,11 +22,11 @@ impl NewNodeType {
     ///
     /// # Errors
     ///
-    /// Returns [`ValidationError`] when the name does not match [`TYPE_NAME_PATTERN`], or
-    /// the trimmed description is blank, longer than [`MAX_TYPE_DESCRIPTION_CHARS`] or
-    /// holds a NUL character.
+    /// Returns [`ValidationError`] when the name is not 1 to [`MAX_TYPE_NAME_CHARS`] characters
+    /// of `a-z`, `0-9` and `_` starting with a letter, or the trimmed description is blank,
+    /// longer than [`MAX_TYPE_DESCRIPTION_CHARS`] or holds a NUL character.
     pub fn new(name: &str, description: &str) -> Result<Self, ValidationError> {
-        if !TYPE_NAME_REGEX.is_match(name) {
+        if !is_type_name(name) {
             return Err(ValidationError::InvalidTypeName {
                 max: MAX_TYPE_NAME_CHARS,
             });
@@ -65,6 +55,15 @@ impl NewNodeType {
     pub fn into_node_type(self) -> NodeType {
         self.0
     }
+}
+
+fn is_type_name(name: &str) -> bool {
+    // Every accepted character is one byte, so the byte length is the character count.
+    name.len() <= MAX_TYPE_NAME_CHARS
+        && name.starts_with(|first: char| -> bool { first.is_ascii_lowercase() })
+        && name.bytes().all(|byte: u8| -> bool {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
+        })
 }
 
 #[cfg(test)]

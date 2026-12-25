@@ -9,15 +9,19 @@ use std::sync::Arc;
 
 use noera::common::config::Config;
 use noera::common::database;
-use noera::common::errors::describe_database_error;
+use noera::common::errors::{EmbeddingError, describe_database_error};
 use noera::mcp::tool_server::ToolServer;
 use noera::retrieval::embedding::embedder::Embedder;
 use noera::retrieval::embedding::embedding_constants::PROBE_QUERY;
 use noera::retrieval::embedding::gemma_embedder::GemmaEmbedder;
 use rmcp::ServiceExt;
 use rmcp::service::ServerInitializeError;
+use rmcp::service::{RoleServer, RunningService};
+use sqlx::PgPool;
 use sqlx::migrate::MigrateError;
+use tracing_subscriber::Registry;
 use tracing_subscriber::filter::Targets;
+use tracing_subscriber::fmt::format::{DefaultFields, Format};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -30,7 +34,12 @@ both need the DATABASE_URL environment variable";
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let log_layer = tracing_subscriber::fmt::layer()
+    let log_layer: tracing_subscriber::fmt::Layer<
+        Registry,
+        DefaultFields,
+        Format,
+        fn() -> io::Stderr,
+    > = tracing_subscriber::fmt::layer()
         .with_ansi(false)
         .with_writer(io::stderr);
     tracing_subscriber::registry()
@@ -39,7 +48,7 @@ async fn main() -> ExitCode {
         .init();
 
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let outcome = match arguments.as_slice() {
+    let outcome: Result<(), Box<dyn Error>> = match arguments.as_slice() {
         [] => serve().await,
         [command] if command == SETUP_COMMAND => setup().await,
         _ => Err(USAGE.into()),
@@ -54,20 +63,20 @@ async fn main() -> ExitCode {
 }
 
 fn load_config() -> Result<Config, Box<dyn Error>> {
-    let config = Config::from_env()?;
+    let config: Config = Config::from_env()?;
     config.enter_model_cache_dir()?;
     Ok(config)
 }
 
 async fn serve() -> Result<(), Box<dyn Error>> {
-    let config = load_config()?;
-    let pool = database::connect_on_demand(&config.database_url)
-        .map_err(|error| describe_database_error(&error))?;
-    let server = ToolServer::new(pool, Arc::new(GemmaEmbedder::default()));
-    let running = server
-        .serve(rmcp::transport::stdio())
-        .await
-        .map_err(|error| describe_handshake_error(&error))?;
+    let config: Config = load_config()?;
+    let pool: PgPool = database::connect_on_demand(&config.database_url)
+        .map_err(|error: sqlx::Error| -> String { describe_database_error(&error) })?;
+    let server: ToolServer = ToolServer::new(pool, Arc::new(GemmaEmbedder::default()));
+    let running: RunningService<RoleServer, ToolServer> =
+        server.serve(rmcp::transport::stdio()).await.map_err(
+            |error: ServerInitializeError| -> &'static str { describe_handshake_error(&error) },
+        )?;
     running.waiting().await?;
     Ok(())
 }
@@ -86,15 +95,20 @@ fn describe_handshake_error(error: &ServerInitializeError) -> &'static str {
 }
 
 async fn setup() -> Result<(), Box<dyn Error>> {
-    let config = load_config()?;
+    let config: Config = load_config()?;
     database::connect_and_migrate(&config.database_url)
         .await
-        .map_err(|error| match error {
-            MigrateError::Execute(source) => describe_database_error(&source),
-            other => other.to_string(),
+        .map_err(|error: MigrateError| -> String {
+            match error {
+                MigrateError::Execute(source) => describe_database_error(&source),
+                other => other.to_string(),
+            }
         })?;
     tracing::info!("database is ready; downloading and loading the model");
-    tokio::task::spawn_blocking(|| GemmaEmbedder::default().embed_query(PROBE_QUERY)).await??;
+    tokio::task::spawn_blocking(|| -> Result<Vec<f32>, EmbeddingError> {
+        GemmaEmbedder::default().embed_query(PROBE_QUERY)
+    })
+    .await??;
     tracing::info!("setup finished");
     Ok(())
 }

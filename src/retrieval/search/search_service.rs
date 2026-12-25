@@ -7,7 +7,7 @@ use sqlx::PgPool;
 
 use super::search_gateway;
 use super::search_model::{SearchHit, SearchRequest};
-use crate::common::errors::Error;
+use crate::common::errors::{EmbeddingError, Error};
 use crate::retrieval::embedding::embedder::{Embedder, run_blocking};
 
 /// Search by meaning.
@@ -30,10 +30,15 @@ impl SearchService {
     ///
     /// Returns [`Error::Embedding`] or [`Error::Database`].
     pub async fn search(&self, request: SearchRequest) -> Result<Vec<SearchHit>, Error> {
-        let query = request.query().to_owned();
-        let embedding =
-            run_blocking(&self.embedder, move |model| model.embed_query(&query)).await?;
-        let hits = search_gateway::nearest_passages(
+        let query: String = request.query().to_owned();
+        let embedding: Vec<f32> = run_blocking(
+            &self.embedder,
+            move |model: &dyn Embedder| -> Result<Vec<f32>, EmbeddingError> {
+                model.embed_query(&query)
+            },
+        )
+        .await?;
+        let hits: Vec<SearchHit> = search_gateway::nearest_passages(
             &self.pool,
             Vector::from(embedding),
             self.embedder.model_name(),

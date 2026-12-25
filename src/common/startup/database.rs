@@ -30,7 +30,7 @@ pub fn connect_on_demand(database_url: &str) -> Result<PgPool, sqlx::Error> {
 ///
 /// Returns an error when the database is unreachable or a migration fails.
 pub async fn connect_and_migrate(database_url: &str) -> Result<(), MigrateError> {
-    let pool = pool_options().connect(database_url).await?;
+    let pool: PgPool = pool_options().connect(database_url).await?;
     MIGRATOR.run(&pool).await?;
     pool.close().await;
     Ok(())

@@ -36,24 +36,31 @@ impl Config {
     /// Returns [`ConfigError`] when `DATABASE_URL` is missing, or when no model cache
     /// location can be derived.
     pub fn from_env() -> Result<Self, ConfigError> {
-        Self::from_lookup(|name| env::var_os(name))
+        Self::from_lookup(|name: &str| -> Option<OsString> { env::var_os(name) })
     }
 
     fn from_lookup(lookup: impl Fn(&str) -> Option<OsString>) -> Result<Self, ConfigError> {
-        let present = |name: &str| lookup(name).filter(|value| !value.is_empty());
-        let database_url = present(DATABASE_URL_VARIABLE)
-            .and_then(|value| value.into_string().ok())
+        let present = |name: &str| -> Option<OsString> {
+            lookup(name).filter(|value: &OsString| -> bool { !value.is_empty() })
+        };
+        let database_url: String = present(DATABASE_URL_VARIABLE)
+            .and_then(|value: OsString| -> Option<String> { value.into_string().ok() })
             .ok_or(ConfigError::MissingDatabaseUrl)?;
-        let has_model_cache = MODEL_CACHE_VARIABLES
+        let has_model_cache: bool = MODEL_CACHE_VARIABLES
             .iter()
-            .any(|name| present(name).is_some());
-        let model_cache_dir = if has_model_cache {
+            .any(|name: &&str| -> bool { present(name).is_some() });
+        let model_cache_dir: Option<PathBuf> = if has_model_cache {
             None
         } else {
-            let base = present(XDG_CACHE_VARIABLE).map(PathBuf::from).or_else(|| {
-                let home = HOME_VARIABLES.iter().find_map(|name| present(name))?;
-                Some(PathBuf::from(home).join(HOME_CACHE_DIR))
-            });
+            let base: Option<PathBuf> =
+                present(XDG_CACHE_VARIABLE)
+                    .map(PathBuf::from)
+                    .or_else(|| -> Option<PathBuf> {
+                        let home: OsString = HOME_VARIABLES
+                            .iter()
+                            .find_map(|name: &&str| -> Option<OsString> { present(name) })?;
+                        Some(PathBuf::from(home).join(HOME_CACHE_DIR))
+                    });
             Some(
                 base.ok_or(ConfigError::NoCacheDirectory)?
                     .join(APPLICATION_CACHE_DIR),
@@ -76,14 +83,16 @@ impl Config {
     /// Returns [`ConfigError::CacheDirectory`] when the directory cannot be created or
     /// entered.
     pub fn enter_model_cache_dir(&self) -> Result<(), ConfigError> {
-        let Some(directory) = &self.model_cache_dir else {
+        let Some(directory): &Option<PathBuf> = &self.model_cache_dir else {
             return Ok(());
         };
         std::fs::create_dir_all(directory)
-            .and_then(|()| env::set_current_dir(directory))
-            .map_err(|source| ConfigError::CacheDirectory {
-                path: directory.clone(),
-                source,
+            .and_then(|(): ()| -> std::io::Result<()> { env::set_current_dir(directory) })
+            .map_err(|source: std::io::Error| -> ConfigError {
+                ConfigError::CacheDirectory {
+                    path: directory.clone(),
+                    source,
+                }
             })
     }
 }
@@ -93,11 +102,11 @@ mod tests {
     use super::*;
 
     fn config_from(variables: &[(&str, &str)]) -> Result<Config, ConfigError> {
-        Config::from_lookup(|name| {
+        Config::from_lookup(|name: &str| -> Option<OsString> {
             variables
                 .iter()
-                .find(|(key, _)| *key == name)
-                .map(|(_, value)| value.into())
+                .find(|(key, _): &&(&str, &str)| -> bool { *key == name })
+                .map(|(_, value): &(&str, &str)| -> OsString { value.into() })
         })
     }
 
@@ -107,7 +116,7 @@ mod tests {
             &[("HOME", "/home/a")][..],
             &[("DATABASE_URL", ""), ("HOME", "/a")],
         ] {
-            let result = config_from(variables);
+            let result: Result<Config, ConfigError> = config_from(variables);
 
             assert!(matches!(result, Err(ConfigError::MissingDatabaseUrl)));
         }
@@ -115,9 +124,12 @@ mod tests {
 
     #[test]
     fn model_cache_defaults_to_the_user_cache_directory() {
-        let config = config_from(&[("DATABASE_URL", "postgres://x"), ("HOME", "/home/a")]);
+        let config: Result<Config, ConfigError> =
+            config_from(&[("DATABASE_URL", "postgres://x"), ("HOME", "/home/a")]);
 
-        let directory = config.ok().and_then(|config| config.model_cache_dir);
+        let directory: Option<PathBuf> = config
+            .ok()
+            .and_then(|config: Config| -> Option<PathBuf> { config.model_cache_dir });
 
         assert_eq!(directory, Some(PathBuf::from("/home/a/.cache/noera")));
     }
@@ -125,7 +137,8 @@ mod tests {
     #[test]
     fn library_cache_variables_take_precedence() {
         for name in MODEL_CACHE_VARIABLES {
-            let config = config_from(&[("DATABASE_URL", "postgres://x"), (name, "/models")]);
+            let config: Result<Config, ConfigError> =
+                config_from(&[("DATABASE_URL", "postgres://x"), (name, "/models")]);
 
             assert!(matches!(
                 config,
@@ -139,7 +152,8 @@ mod tests {
 
     #[test]
     fn debug_output_hides_the_database_url() {
-        let config = config_from(&[("DATABASE_URL", "postgres://u:hunter2@x"), ("HOME", "/a")]);
+        let config: Result<Config, ConfigError> =
+            config_from(&[("DATABASE_URL", "postgres://u:hunter2@x"), ("HOME", "/a")]);
 
         assert!(!format!("{config:?}").contains("hunter2"));
     }

@@ -3,7 +3,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::graph::node_types::type_constants::{MAX_TYPE_DESCRIPTION_CHARS, TYPE_NAME_PATTERN};
+use crate::common::constants::NAME_PATTERN;
+use crate::graph::node_types::type_constants::MAX_TYPE_DESCRIPTION_CHARS;
 use crate::graph::node_types::type_model::NodeType;
 
 /// Input of `define_type`.
@@ -11,7 +12,7 @@ use crate::graph::node_types::type_model::NodeType;
 #[serde(deny_unknown_fields)]
 pub struct DefineTypeInput {
     /// Name of the type, in lowercase snake case.
-    #[schemars(regex(pattern = TYPE_NAME_PATTERN.as_str()))]
+    #[schemars(regex(pattern = NAME_PATTERN.as_str()))]
     pub name: String,
     /// What belongs in this type. Must not be blank.
     #[schemars(length(min = 1, max = MAX_TYPE_DESCRIPTION_CHARS))]

@@ -18,14 +18,13 @@ Changes nothing. Fails when the database is unreachable. Example: {}";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::node_types::type_constants::{
-        MAX_TYPE_DESCRIPTION_CHARS, MAX_TYPE_NAME_CHARS,
-    };
+    use crate::common::constants::MAX_NAME_CHARS;
+    use crate::graph::node_types::type_constants::MAX_TYPE_DESCRIPTION_CHARS;
 
     #[test]
     fn description_states_the_limits_in_force() {
         for claim in [
-            format!("1 to {MAX_TYPE_NAME_CHARS} characters"),
+            format!("1 to {MAX_NAME_CHARS} characters"),
             format!("1 to {MAX_TYPE_DESCRIPTION_CHARS} characters"),
         ] {
             assert!(DEFINE_TYPE_DESCRIPTION.contains(&claim), "missing: {claim}");

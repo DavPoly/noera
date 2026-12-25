@@ -1,5 +1,6 @@
 //! Constants for configuration and the database connection.
 
+use std::sync::LazyLock;
 use std::time::Duration;
 
 /// Environment variable holding the Postgres connection URL.
@@ -19,3 +20,11 @@ pub const APPLICATION_CACHE_DIR: &str = "noera";
 pub const MAX_DATABASE_CONNECTIONS: u32 = 5;
 /// How long to wait for a database connection.
 pub const DATABASE_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Largest number of characters in the name of a node type or a relation.
+pub const MAX_NAME_CHARS: usize = 50;
+/// Lowercase snake case starting with a letter, at most [`MAX_NAME_CHARS`] long.
+pub static NAME_PATTERN: LazyLock<String> = LazyLock::new(|| -> String {
+    let max_after_first: usize = MAX_NAME_CHARS - 1;
+    format!("^[a-z][a-z0-9_]{{0,{max_after_first}}}$")
+});

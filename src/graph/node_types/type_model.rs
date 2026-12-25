@@ -1,18 +1,8 @@
 //! Shapes of node types and the validation of new ones.
 
-use std::sync::LazyLock;
-
-use regex::Regex;
-
-use super::type_constants::{MAX_TYPE_DESCRIPTION_CHARS, MAX_TYPE_NAME_CHARS, TYPE_NAME_PATTERN};
+use super::type_constants::MAX_TYPE_DESCRIPTION_CHARS;
 use crate::common::errors::ValidationError;
-use crate::common::validation::check_text;
-
-// The pattern is a constant and the tests compile it, so a failure is a programming error.
-#[allow(clippy::expect_used)]
-static TYPE_NAME_REGEX: LazyLock<Regex> = LazyLock::new(|| -> Regex {
-    Regex::new(&TYPE_NAME_PATTERN).expect("TYPE_NAME_PATTERN is a valid regex")
-});
+use crate::common::validation::{check_name, check_text};
 
 /// A category of nodes.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
@@ -32,15 +22,11 @@ impl NewNodeType {
     ///
     /// # Errors
     ///
-    /// Returns [`ValidationError`] when the name does not match [`TYPE_NAME_PATTERN`], or
+    /// Returns [`ValidationError`] when the name does not match [`NAME_PATTERN`](crate::common::constants::NAME_PATTERN), or
     /// the trimmed description is blank, longer than [`MAX_TYPE_DESCRIPTION_CHARS`] or
     /// holds a NUL character.
     pub fn new(name: &str, description: &str) -> Result<Self, ValidationError> {
-        if !TYPE_NAME_REGEX.is_match(name) {
-            return Err(ValidationError::InvalidTypeName {
-                max: MAX_TYPE_NAME_CHARS,
-            });
-        }
+        check_name("name", name)?;
         let description: &str = description.trim();
         if description.is_empty() {
             return Err(ValidationError::Blank {
@@ -70,22 +56,24 @@ impl NewNodeType {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::constants::MAX_NAME_CHARS;
 
     #[test]
     fn snake_case_name_up_to_the_limit_is_accepted() {
-        for name in ["a", "to_do2", &"a".repeat(MAX_TYPE_NAME_CHARS)] {
+        for name in ["a", "to_do2", &"a".repeat(MAX_NAME_CHARS)] {
             assert!(NewNodeType::new(name, "d").is_ok(), "{name}");
         }
     }
 
     #[test]
     fn name_outside_snake_case_or_over_the_limit_is_rejected() {
-        let too_long: String = "a".repeat(MAX_TYPE_NAME_CHARS + 1);
+        let too_long: String = "a".repeat(MAX_NAME_CHARS + 1);
         for name in ["", "To", "2a", "_a", "a-b", "a b", "é", "a\n", &too_long] {
             let error: Option<ValidationError> = NewNodeType::new(name, "d").err();
 
-            let expected: ValidationError = ValidationError::InvalidTypeName {
-                max: MAX_TYPE_NAME_CHARS,
+            let expected: ValidationError = ValidationError::InvalidName {
+                field: "name",
+                max: MAX_NAME_CHARS,
             };
             assert_eq!(error, Some(expected), "{name:?}");
         }

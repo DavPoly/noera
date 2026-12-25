@@ -63,11 +63,14 @@ pub enum ValidationError {
         /// Name of the input.
         field: &'static str,
     },
-    /// A type name that is not short lowercase snake case.
+    /// A type or relation name that is not short lowercase snake case.
     #[error(
-        "name must be 1 to {max} characters of a-z, 0-9 and underscore, starting with a letter"
+        "{field} must be 1 to {max} characters of a-z, 0-9 and underscore, starting with a \
+         letter"
     )]
-    InvalidTypeName {
+    InvalidName {
+        /// Name of the input.
+        field: &'static str,
         /// Largest allowed number of characters.
         max: usize,
     },

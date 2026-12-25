@@ -103,12 +103,15 @@ async fn cancelled_changes_save_nothing(pool: PgPool) {
     let node: Node = save(&pool).await;
     let before: (i32, String, bool, String, i64) = stored(&pool).await;
     let service: VersionService = VersionService::new(pool.clone(), Arc::new(WordEmbedder));
+    let target: Target = first_revision(&node);
 
     let updated: Result<Node, Error> = service
-        .update(first_revision(&node), new_body(), || -> bool { true })
+        .update(target, new_body(), || -> bool { true })
         .await;
+    let deleted: Result<Node, Error> = service.delete(target, || -> bool { true }).await;
 
     assert!(matches!(updated, Err(Error::Cancelled)));
+    assert!(matches!(deleted, Err(Error::Cancelled)));
     assert_eq!(stored(&pool).await, before);
 }
 

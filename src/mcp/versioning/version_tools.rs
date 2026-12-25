@@ -6,9 +6,12 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::version_constants::{
-    GET_HISTORY_DESCRIPTION, REVERT_NODE_DESCRIPTION, UPDATE_NODE_DESCRIPTION,
+    DELETE_NODE_DESCRIPTION, GET_HISTORY_DESCRIPTION, RESTORE_NODE_DESCRIPTION,
+    REVERT_NODE_DESCRIPTION, UPDATE_NODE_DESCRIPTION,
 };
-use super::version_model::{GetHistoryInput, HistoryOutput, RevertNodeInput, UpdateNodeInput};
+use super::version_model::{
+    ChangeStateInput, GetHistoryInput, HistoryOutput, RevertNodeInput, UpdateNodeInput,
+};
 use crate::common::errors::{Error, ValidationError};
 use crate::graph::node_model::Node;
 use crate::graph::versioning::version_model::{History, NodeEdit, Target};
@@ -53,6 +56,40 @@ impl ToolServer {
             .update(target, edit, || -> bool { cancellation.is_cancelled() })
             .await;
         changed("update_node", result)
+    }
+
+    #[tool(
+        description = DELETE_NODE_DESCRIPTION,
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false)
+    )]
+    async fn delete_node(
+        &self,
+        Parameters(input): Parameters<ChangeStateInput>,
+        cancellation: CancellationToken,
+    ) -> Result<Json<SavedNodeOutput>, String> {
+        let target: Target = target("delete_node", &input.id, input.expected_revision)?;
+        let result: Result<Node, Error> = self
+            .versions
+            .delete(target, || -> bool { cancellation.is_cancelled() })
+            .await;
+        changed("delete_node", result)
+    }
+
+    #[tool(
+        description = RESTORE_NODE_DESCRIPTION,
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
+    )]
+    async fn restore_node(
+        &self,
+        Parameters(input): Parameters<ChangeStateInput>,
+        cancellation: CancellationToken,
+    ) -> Result<Json<SavedNodeOutput>, String> {
+        let target: Target = target("restore_node", &input.id, input.expected_revision)?;
+        let result: Result<Node, Error> = self
+            .versions
+            .restore(target, || -> bool { cancellation.is_cancelled() })
+            .await;
+        changed("restore_node", result)
     }
 
     #[tool(

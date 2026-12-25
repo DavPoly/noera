@@ -66,6 +66,27 @@ pub async fn rewrite_node(
     .await
 }
 
+/// Marks a node deleted or live as the next revision.
+///
+/// # Errors
+///
+/// Returns an error when the update fails.
+pub async fn set_deleted(
+    connection: &mut PgConnection,
+    id: Uuid,
+    deleted: bool,
+) -> Result<Node, sqlx::Error> {
+    sqlx::query_as(
+        "UPDATE nodes SET deleted_at = CASE WHEN $2 THEN now() END, \
+         revision = revision + 1, updated_at = now() WHERE id = $1 \
+         RETURNING id, node_type, title, body, revision, created_at, updated_at, deleted_at",
+    )
+    .bind(id)
+    .bind(deleted)
+    .fetch_one(connection)
+    .await
+}
+
 /// A read-only transaction in which every query sees the database as the first one did.
 ///
 /// # Errors

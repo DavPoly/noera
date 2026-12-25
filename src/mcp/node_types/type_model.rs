@@ -11,7 +11,7 @@ use crate::graph::node_types::type_model::NodeType;
 #[serde(deny_unknown_fields)]
 pub struct DefineTypeInput {
     /// Name of the type, in lowercase snake case.
-    #[schemars(regex(pattern = TYPE_NAME_PATTERN))]
+    #[schemars(regex(pattern = TYPE_NAME_PATTERN.as_str()))]
     pub name: String,
     /// What belongs in this type. Must not be blank.
     #[schemars(length(min = 1, max = MAX_TYPE_DESCRIPTION_CHARS))]

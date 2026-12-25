@@ -21,7 +21,7 @@ impl ToolServer {
         Parameters(input): Parameters<DefineTypeInput>,
         cancellation: CancellationToken,
     ) -> Result<Json<TypeOutput>, String> {
-        let new_type: NewNodeType = NewNodeType::new(input.name, &input.description)
+        let new_type: NewNodeType = NewNodeType::new(&input.name, &input.description)
             .map_err(|error: ValidationError| -> String { report("define_type", &error.into()) })?;
         let defined: NodeType = self
             .types

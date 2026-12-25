@@ -3,10 +3,17 @@
 // A failed expectation is how a test fails.
 #![allow(clippy::unwrap_used)]
 
+mod support;
+
+use std::sync::Arc;
+
 use noera::common::errors::Error;
+use noera::graph::node_model::{ListRequest, NewNode, Node, NodeList};
+use noera::graph::node_service::NodeService;
 use noera::graph::node_types::type_model::{NewNodeType, NodeType};
 use noera::graph::node_types::type_service::TypeService;
 use sqlx::PgPool;
+use support::WordEmbedder;
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn types_are_listed_by_name_and_never_overwritten(pool: PgPool) {
@@ -47,4 +54,24 @@ async fn cancelled_definition_saves_nothing(pool: PgPool) {
             .iter()
             .all(|node_type: &NodeType| -> bool { node_type.name != "recipe" })
     );
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn node_is_saved_and_listed_under_a_defined_type(pool: PgPool) {
+    let recipe: NewNodeType = NewNodeType::new("recipe", "Dishes").unwrap();
+    TypeService::new(pool.clone())
+        .define(recipe, || -> bool { false })
+        .await
+        .unwrap();
+    let nodes: NodeService = NodeService::new(pool, Arc::new(WordEmbedder));
+    let cake: NewNode =
+        NewNode::new("recipe".to_owned(), "Cake".to_owned(), "Lemon".to_owned()).unwrap();
+
+    let saved: Node = nodes.create(cake, || -> bool { false }).await.unwrap();
+    let request: ListRequest = ListRequest::new(Some("recipe".to_owned()), false).unwrap();
+    let listed: NodeList = nodes.list(request).await.unwrap();
+
+    assert_eq!(listed.total, 1);
+    assert_eq!(listed.nodes[0].id, saved.id);
+    assert_eq!(listed.nodes[0].node_type, "recipe");
 }

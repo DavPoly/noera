@@ -140,8 +140,8 @@ pub enum Error {
         /// Revision the node is at now.
         current: i32,
     },
-    /// The change is not possible while the node is deleted.
-    #[error("the node is deleted; call `restore_node` before changing it")]
+    /// The request is refused while the node is deleted.
+    #[error("the node is deleted; call `restore_node` first")]
     NodeDeleted,
     /// A deleted node cannot be deleted again.
     #[error("the node is already deleted; nothing to do")]

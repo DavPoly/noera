@@ -13,6 +13,7 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 const RELATION: &str = "cites";
+/// Pause between two looks at which sessions wait for a lock.
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// Sessions waiting for a lock once `disconnect` does.
 const DISCONNECT_BLOCKED: i64 = 1;
@@ -22,6 +23,7 @@ const BOTH_BLOCKED: i64 = 2;
 /// Note and whether it is disconnected, of a stored connection.
 type StoredEdge = (Option<String>, bool);
 
+/// A stored connection that has a note.
 fn stored_edge(note: &str, is_disconnected: bool) -> StoredEdge {
     (Some(note.to_owned()), is_disconnected)
 }

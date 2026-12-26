@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use super::edge_constants::MAX_NOTE_CHARS;
+use super::edge_constants::{MAX_DEPTH, MAX_NOTE_CHARS};
 use crate::common::errors::ValidationError;
 use crate::common::validation::{check_name, check_text};
 
@@ -32,6 +32,77 @@ impl ConnectionKey {
             relation: relation.to_owned(),
         })
     }
+}
+
+/// A walk along connections that passed validation.
+#[derive(Debug, Clone)]
+pub struct NeighborRequest {
+    pub(super) start_id: Uuid,
+    pub(super) depth: u32,
+    pub(super) relation: Option<String>,
+}
+
+impl NeighborRequest {
+    /// Checks the number of steps and the name of the only relation to follow.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ValidationError`] when the depth is not 1 to [`MAX_DEPTH`], or the
+    /// relation does not follow the rule of type names.
+    pub fn new(
+        start_id: Uuid,
+        depth: u32,
+        relation: Option<String>,
+    ) -> Result<Self, ValidationError> {
+        if !(1..=MAX_DEPTH).contains(&depth) {
+            return Err(ValidationError::OutOfRange {
+                field: "depth",
+                min: 1,
+                max: MAX_DEPTH,
+            });
+        }
+        if let Some(relation) = &relation {
+            check_name("relation", relation)?;
+        }
+        Ok(Self {
+            start_id,
+            depth,
+            relation,
+        })
+    }
+}
+
+/// A node reached from the start, and the connection that reached it.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Neighbor {
+    /// Identifier of the node.
+    pub id: Uuid,
+    /// Name of the node type.
+    pub node_type: String,
+    /// Short name of the node.
+    pub title: String,
+    /// Fewest steps from the start.
+    pub distance: i32,
+    /// Node the connection starts at.
+    pub source_id: Uuid,
+    /// Node the connection points to.
+    pub target_id: Uuid,
+    /// Name of the relationship.
+    pub relation: String,
+    /// Why the two are connected.
+    pub note: Option<String>,
+    /// How many nodes were reached, including those left out.
+    pub(super) total: i64,
+}
+
+/// The result of a walk.
+#[derive(Debug, Clone)]
+pub struct Neighborhood {
+    /// Nearest first, then by title and id, at most
+    /// [`MAX_NEIGHBORS`](super::edge_constants::MAX_NEIGHBORS).
+    pub neighbors: Vec<Neighbor>,
+    /// How many nodes were reached, including those left out.
+    pub total: i64,
 }
 
 /// A disconnected connection that was brought back.

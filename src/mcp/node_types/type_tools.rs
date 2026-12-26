@@ -42,16 +42,10 @@ impl ToolServer {
         &self,
         Parameters(ListTypesAndRelationsInput {}): Parameters<ListTypesAndRelationsInput>,
     ) -> Result<Json<ListTypesAndRelationsOutput>, String> {
-        let types: Vec<NodeType> = self
-            .types
-            .list()
-            .await
-            .map_err(|error: Error| -> String { report("list_types_and_relations", &error) })?;
-        let relations: Vec<String> = self
-            .edges
-            .relations()
-            .await
-            .map_err(|error: Error| -> String { report("list_types_and_relations", &error) })?;
+        let report_failure =
+            |error: Error| -> String { report("list_types_and_relations", &error) };
+        let types: Vec<NodeType> = self.types.list().await.map_err(report_failure)?;
+        let relations: Vec<String> = self.edges.relations().await.map_err(report_failure)?;
         Ok(Json(ListTypesAndRelationsOutput {
             types: types.into_iter().map(Into::into).collect(),
             relations,

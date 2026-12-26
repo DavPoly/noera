@@ -1,11 +1,13 @@
-//! Connecting and disconnecting nodes.
+//! Connecting and disconnecting nodes, and walking their connections.
 
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::edge_gateway;
-use super::edge_model::{ConnectionKey, Note};
+use super::edge_model::{ConnectionKey, Neighbor, NeighborRequest, Neighborhood, Note};
 use crate::common::errors::Error;
+use crate::graph::node_gateway;
+use crate::graph::node_model::Node;
 
 /// Operations on connections.
 ///
@@ -74,6 +76,26 @@ impl EdgeService {
             return Err(Error::NotConnected);
         }
         finish(transaction, is_cancelled).await
+    }
+
+    /// The live nodes connected to a live node within the requested number of steps. A
+    /// deleted node is neither returned nor walked through.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NodeNotFound`], [`Error::NodeDeleted`] or [`Error::Database`].
+    pub async fn neighbors(&self, request: NeighborRequest) -> Result<Neighborhood, Error> {
+        let start: Node = node_gateway::find_node(&self.pool, request.start_id)
+            .await?
+            .ok_or(Error::NodeNotFound)?;
+        if start.deleted_at.is_some() {
+            return Err(Error::NodeDeleted);
+        }
+        let neighbors: Vec<Neighbor> = edge_gateway::find_neighbors(&self.pool, &request).await?;
+        let total: i64 = neighbors
+            .first()
+            .map_or(0, |neighbor: &Neighbor| -> i64 { neighbor.total });
+        Ok(Neighborhood { neighbors, total })
     }
 
     /// All relation names ever used, in alphabetical order.

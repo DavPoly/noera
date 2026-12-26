@@ -4,8 +4,8 @@
 pub const CONNECT_DESCRIPTION: &str = "Connect two nodes with a named relationship that \
 points from one to the other. Use it when the user says how two saved things relate. Input: \
 `from` and `to` (ids of two different nodes), `relation` (1 to 50 characters: a-z, 0-9 and \
-underscore, starting with a letter; a new name is created, so check `list_types` first for \
-one that fits) and optionally `note` (why they are connected; 1 to 500 characters after \
+underscore, starting with a letter; a new name is created, so check `list_types_and_relations` \
+first for one that fits) and optionally `note` (why they are connected; 1 to 500 characters after \
 trimming). Returns `from`, `to`, `relation` and `note` (or null). Connecting again after \
 `disconnect` without a `note` brings the old note back. Fails without changing anything \
 when a node is missing or deleted, the nodes are already connected this way, a rule is \

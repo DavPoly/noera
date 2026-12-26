@@ -100,15 +100,18 @@ pub enum Error {
     Validation(#[from] ValidationError),
     /// The node type does not exist.
     #[error(
-        "unknown node type; use one of: {known}; `list_types` describes them and \
-         `define_type` adds one"
+        "unknown node type; use one of: {known}; `list_types_and_relations` describes them \
+         and `define_type` adds one"
     )]
     UnknownNodeType {
         /// Comma-separated list of the types that exist.
         known: String,
     },
     /// A type with this name is already defined.
-    #[error("a type with this name already exists; nothing was changed; see `list_types`")]
+    #[error(
+        "a type with this name already exists; nothing was changed; see \
+         `list_types_and_relations`"
+    )]
     NodeTypeExists,
     /// The client gave up on the request before anything was saved.
     #[error("the request was cancelled; nothing was saved")]
@@ -158,7 +161,7 @@ pub enum Error {
     /// There is no such connection to disconnect.
     #[error(
         "the nodes are not connected this way; check the direction and the relation name; \
-         `list_types` lists the names"
+         `list_types_and_relations` lists the names"
     )]
     NotConnected,
     /// The database rejected a request or could not be reached.

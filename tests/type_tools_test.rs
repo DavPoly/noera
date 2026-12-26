@@ -35,7 +35,7 @@ async fn note_of_an_unknown_type_is_refused_with_a_hint(pool: PgPool) {
 
     let message: String = error_text(&call(&client, "create_node", cake()).await);
 
-    assert!(message.contains("list_types"), "{message}");
+    assert!(message.contains("list_types_and_relations"), "{message}");
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
@@ -67,7 +67,7 @@ async fn new_type_is_listed_with_the_types(pool: PgPool) {
     let client: Client = connect(pool).await;
     let defined: Value = define_recipe(&client).await;
 
-    let types: Value = output(call(&client, "list_types", json!({})).await);
+    let types: Value = output(call(&client, "list_types_and_relations", json!({})).await);
 
     let recipe_type: Option<&Value> =
         types["types"]
@@ -117,7 +117,7 @@ async fn unknown_arguments_are_refused(pool: PgPool) {
             "define_type",
             json!({ "name": "todo", "description": "Tasks", "extra": 1 }),
         ),
-        ("list_types", json!({ "extra": 1 })),
+        ("list_types_and_relations", json!({ "extra": 1 })),
     ] {
         let message: String = error_text(&call(&client, tool, arguments).await);
 
@@ -131,7 +131,7 @@ async fn published_input_schemas_refuse_additional_properties(pool: PgPool) {
 
     let tools: Vec<Tool> = client.list_all_tools().await.unwrap();
 
-    for name in ["define_type", "list_types"] {
+    for name in ["define_type", "list_types_and_relations"] {
         let additional: Option<&Value> = schema_entry(&tools, name, "additionalProperties");
         assert_eq!(additional, Some(&json!(false)), "{name}");
     }

@@ -48,7 +48,7 @@ async fn relation_names_are_listed_with_the_types(pool: PgPool) {
     let ends: Value = two_notes(&client).await;
     output(call(&client, "connect", ends).await);
 
-    let listed: Value = output(call(&client, "list_types", json!({})).await);
+    let listed: Value = output(call(&client, "list_types_and_relations", json!({})).await);
 
     assert_eq!(listed["relations"], json!(["cites"]));
 }

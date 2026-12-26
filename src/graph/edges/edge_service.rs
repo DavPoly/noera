@@ -1,4 +1,4 @@
-//! Connecting nodes.
+//! Connecting and disconnecting nodes.
 
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -26,6 +26,9 @@ impl EdgeService {
     /// Connects two live nodes, adding the relation name on its first use, and returns
     /// the note the connection has.
     ///
+    /// Without a note, a disconnected connection comes back with the note it had. With
+    /// one, a new connection is saved and the old note stays in the history.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::MissingEnd`], [`Error::DeletedEnd`], [`Error::AlreadyConnected`],
@@ -40,11 +43,37 @@ impl EdgeService {
         let found: Vec<(Uuid, bool)> = edge_gateway::lock_ends(&mut transaction, &key).await?;
         check_ends(&key, &found)?;
         edge_gateway::insert_relation(&mut transaction, &key.relation).await?;
+        if note.is_none()
+            && let Some(kept) = edge_gateway::revive_edge(&mut transaction, &key).await?
+        {
+            finish(transaction, is_cancelled).await?;
+            return Ok(kept);
+        }
         if !edge_gateway::insert_edge(&mut transaction, &key, note.as_ref()).await? {
             return Err(Error::AlreadyConnected);
         }
         finish(transaction, is_cancelled).await?;
         Ok(note.map(|note: Note| -> String { note.as_str().to_owned() }))
+    }
+
+    /// Disconnects two nodes, deleted or not. The connection is kept, marked deleted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NotConnected`], [`Error::Cancelled`] or [`Error::Database`].
+    pub async fn disconnect(
+        &self,
+        key: ConnectionKey,
+        is_cancelled: impl Fn() -> bool + Send,
+    ) -> Result<(), Error> {
+        let mut transaction: Transaction<Postgres> = self.pool.begin().await?;
+        // Without this, a concurrent `connect` could add a connection without the note
+        // instead of reviving this one.
+        edge_gateway::lock_ends(&mut transaction, &key).await?;
+        if !edge_gateway::delete_edge(&mut transaction, &key).await? {
+            return Err(Error::NotConnected);
+        }
+        finish(transaction, is_cancelled).await
     }
 
     /// All relation names ever used, in alphabetical order.

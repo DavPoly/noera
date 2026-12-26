@@ -68,7 +68,8 @@ mod tests {
         "#\n\nempty heading\n\n## \n\nx",
         "old\rmac\r# endings\r",
         "Supercalifragilisticexpialidocious e\u{301}e\u{301} 👨\u{200d}👩\u{200d}👧 🇳🇱",
-        "- one item\r\n- two item\r\n  \r\n  - nested\r\n\r\n```\r\nlet a;\r\n\r\n    let b;\r\n```",
+        "- one item\r\n- two item\r\n  \r\n  - nested\r\n\r\n\
+        ```\r\nlet a;\r\n\r\n    let b;\r\n```",
         "```\nfn f() {\n    if x {\n        deeper();\n    }\n}\n```",
         "- top\n    - second level item\n        - third\n\t- tabbed",
     ];

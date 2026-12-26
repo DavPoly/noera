@@ -34,6 +34,13 @@ impl ConnectionKey {
     }
 }
 
+/// A disconnected connection that was brought back.
+#[derive(Debug, sqlx::FromRow)]
+pub struct RevivedEdge {
+    /// The note it had, if any.
+    pub(super) note: Option<String>,
+}
+
 /// The note of a connection, trimmed and checked.
 #[derive(Debug, Clone)]
 pub struct Note(String);

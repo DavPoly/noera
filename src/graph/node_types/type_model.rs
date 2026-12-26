@@ -1,6 +1,6 @@
 //! Shapes of node types and the validation of new ones.
 
-use super::type_constants::MAX_TYPE_DESCRIPTION_CHARS;
+use super::type_constants::{DESCRIPTION_FIELD, MAX_TYPE_DESCRIPTION_CHARS};
 use crate::common::errors::ValidationError;
 use crate::common::validation::{check_name, check_text};
 
@@ -30,10 +30,10 @@ impl NewNodeType {
         let description: &str = description.trim();
         if description.is_empty() {
             return Err(ValidationError::Blank {
-                field: "description",
+                field: DESCRIPTION_FIELD,
             });
         }
-        check_text("description", description, MAX_TYPE_DESCRIPTION_CHARS)?;
+        check_text(DESCRIPTION_FIELD, description, MAX_TYPE_DESCRIPTION_CHARS)?;
         Ok(Self(NodeType {
             name: name.to_owned(),
             description: description.to_owned(),

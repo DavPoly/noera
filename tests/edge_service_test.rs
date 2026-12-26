@@ -171,6 +171,39 @@ async fn connecting_again_with_a_note_keeps_the_old_one_in_history(pool: PgPool)
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn cancelled_revival_leaves_the_connection_disconnected(pool: PgPool) {
+    let fixture: Fixture = Fixture::new(pool).await;
+    fixture.connect(Some("why")).await.unwrap();
+    fixture.disconnect().await.unwrap();
+
+    let cancelled: Result<Option<String>, Error> = fixture
+        .service
+        .connect(fixture.key.clone(), None, || -> bool { true })
+        .await;
+
+    assert!(matches!(cancelled, Err(Error::Cancelled)));
+    assert_eq!(fixture.stored().await, [(Some("why".to_owned()), true)]);
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn reviving_brings_back_only_the_latest_disconnected_one(pool: PgPool) {
+    let fixture: Fixture = Fixture::new(pool).await;
+    for text in ["old", "new"] {
+        fixture.connect(Some(text)).await.unwrap();
+        fixture.disconnect().await.unwrap();
+    }
+
+    let note: Option<String> = fixture.connect(None).await.unwrap();
+
+    assert_eq!(note.as_deref(), Some("new"));
+    let expected: [(Option<String>, bool); 2] = [
+        (Some("old".to_owned()), true),
+        (Some("new".to_owned()), false),
+    ];
+    assert_eq!(fixture.stored().await, expected);
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn disconnecting_twice_is_refused(pool: PgPool) {
     let fixture: Fixture = Fixture::new(pool).await;
     fixture.connect(None).await.unwrap();

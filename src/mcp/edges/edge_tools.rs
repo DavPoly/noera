@@ -9,12 +9,11 @@ use super::edge_constants::{CONNECT_DESCRIPTION, DISCONNECT_DESCRIPTION};
 use super::edge_model::{ConnectInput, ConnectedOutput, ConnectionOutput, DisconnectInput};
 use crate::common::errors::{Error, ValidationError};
 use crate::graph::edges::edge_model::{ConnectionKey, Note};
-use crate::mcp::tool_server::{ToolServer, report};
+use crate::mcp::tool_server::{ToolServer, parse_uuid, report};
 
 /// The id of one end. Text that is not a UUID cannot belong to any node.
 fn parse_end(tool: &'static str, end: &'static str, id: &str) -> Result<Uuid, String> {
-    Uuid::parse_str(id)
-        .map_err(|_: uuid::Error| -> String { report(tool, &Error::MissingEnd { end }) })
+    parse_uuid(tool, id, &Error::MissingEnd { end })
 }
 
 /// The checked ends and relation of a call, and how they are answered.

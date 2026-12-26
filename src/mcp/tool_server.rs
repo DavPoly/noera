@@ -111,7 +111,12 @@ impl ToolServer {
 
 /// The id of a node. Text that is not a UUID cannot belong to any node.
 pub(super) fn parse_id(tool: &'static str, id: &str) -> Result<Uuid, String> {
-    Uuid::parse_str(id).map_err(|_: uuid::Error| -> String { report(tool, &Error::NodeNotFound) })
+    parse_uuid(tool, id, &Error::NodeNotFound)
+}
+
+/// Reads a UUID, answering text that is not one with `error`.
+pub(super) fn parse_uuid(tool: &'static str, id: &str, error: &Error) -> Result<Uuid, String> {
+    Uuid::parse_str(id).map_err(|_: uuid::Error| -> String { report(tool, error) })
 }
 
 /// Logs failures of the server itself and returns the message for the client.

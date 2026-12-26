@@ -18,25 +18,57 @@ fn schema_entry<'tools>(tools: &'tools [Tool], name: &str, key: &str) -> Option<
         .and_then(|tool: &Tool| -> Option<&Value> { tool.input_schema.get(key) })
 }
 
-#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
-async fn note_is_saved_and_listed_under_a_new_type(pool: PgPool) {
-    let client: Client = connect(pool).await;
-    let note: Value = json!({ "type": "recipe", "title": "Cake", "body": "Lemon" });
-    let message: String = error_text(&call(&client, "create_node", note.clone()).await);
-    assert!(message.contains("list_types"), "{message}");
-
+/// Defines the `recipe` type and returns what the tool answered.
+async fn define_recipe(client: &Client) -> Value {
     let recipe: Value = json!({ "name": "recipe", "description": " Dishes " });
-    let defined: Value = output(call(&client, "define_type", recipe).await);
-    let created: Value = output(call(&client, "create_node", note).await);
+    output(call(client, "define_type", recipe).await)
+}
+
+/// The arguments that save a note of the `recipe` type.
+fn cake() -> Value {
+    json!({ "type": "recipe", "title": "Cake", "body": "Lemon" })
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn note_of_an_unknown_type_is_refused_with_a_hint(pool: PgPool) {
+    let client: Client = connect(pool).await;
+
+    let message: String = error_text(&call(&client, "create_node", cake()).await);
+
+    assert!(message.contains("list_types"), "{message}");
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn defined_type_is_returned_with_a_trimmed_description(pool: PgPool) {
+    let client: Client = connect(pool).await;
+
+    let defined: Value = define_recipe(&client).await;
 
     assert_eq!(
         defined,
         json!({ "name": "recipe", "description": "Dishes" })
     );
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn note_is_saved_and_listed_under_a_new_type(pool: PgPool) {
+    let client: Client = connect(pool).await;
+    define_recipe(&client).await;
+
+    let created: Value = output(call(&client, "create_node", cake()).await);
+
     let listed: Value = output(call(&client, "list_nodes", json!({ "type": "recipe" })).await);
     assert_eq!(listed["nodes"][0]["id"], created["id"]);
     assert_eq!(listed["total"], 1);
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn new_type_is_listed_with_the_types(pool: PgPool) {
+    let client: Client = connect(pool).await;
+    let defined: Value = define_recipe(&client).await;
+
     let types: Value = output(call(&client, "list_types", json!({})).await);
+
     let recipe_type: Option<&Value> =
         types["types"]
             .as_array()

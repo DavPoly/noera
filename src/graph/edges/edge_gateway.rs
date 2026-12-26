@@ -85,7 +85,7 @@ pub async fn delete_edge(
     key: &ConnectionKey,
 ) -> Result<bool, sqlx::Error> {
     let deleted: u64 = sqlx::query(
-        "UPDATE edges SET deleted_at = now() \
+        "UPDATE edges SET deleted_at = clock_timestamp() \
          WHERE source_id = $1 AND target_id = $2 AND relation = $3 AND deleted_at IS NULL",
     )
     .bind(key.source_id)

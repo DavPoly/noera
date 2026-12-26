@@ -296,3 +296,37 @@ async fn connect_racing_a_disconnect_keeps_the_note(pool: PgPool) {
     let note: Option<String> = connecting.await.unwrap().unwrap();
     assert_eq!(note.as_deref(), Some("why"));
 }
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn revival_follows_the_order_of_disconnections(pool: PgPool) {
+    let fixture: Fixture = Fixture::new(pool).await;
+    fixture.connect(Some("old")).await.unwrap();
+    // Holding the ends makes `disconnect` start before "old" is disconnected.
+    let mut blocker: Transaction<Postgres> = fixture.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM nodes FOR UPDATE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let (service, key): (EdgeService, ConnectionKey) =
+        (fixture.service.clone(), fixture.key.clone());
+    let disconnecting: JoinHandle<Result<(), Error>> =
+        tokio::spawn(async move { service.disconnect(key, || -> bool { false }).await });
+    wait_for_blocked(&fixture.pool, 1, &disconnecting).await;
+    sqlx::query("UPDATE edges SET deleted_at = clock_timestamp()")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO edges (source_id, target_id, relation, note) \
+         SELECT source_id, target_id, relation, 'new' FROM edges",
+    )
+    .execute(&mut *blocker)
+    .await
+    .unwrap();
+    blocker.commit().await.unwrap();
+    disconnecting.await.unwrap().unwrap();
+
+    let note: Option<String> = fixture.connect(None).await.unwrap();
+
+    assert_eq!(note.as_deref(), Some("new"));
+}

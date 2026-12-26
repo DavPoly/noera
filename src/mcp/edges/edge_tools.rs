@@ -52,13 +52,16 @@ impl ToolServer {
             .map(|text: String| -> Result<Note, ValidationError> { Note::new(&text) })
             .transpose()
             .map_err(|error: ValidationError| -> String { report("connect", &error.into()) })?;
-        let note: Option<String> = self
+        let saved_note: Option<String> = self
             .edges
             .connect(key, note, || -> bool { cancellation.is_cancelled() })
             .await
             .map_err(|error: Error| -> String { report("connect", &error) })?;
         tracing::info!(from = %connection.from, to = %connection.to, "nodes connected");
-        Ok(Json(ConnectedOutput { connection, note }))
+        Ok(Json(ConnectedOutput {
+            connection,
+            note: saved_note,
+        }))
     }
 
     #[tool(

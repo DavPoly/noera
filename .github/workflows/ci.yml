@@ -43,6 +43,15 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --check
+      # rustfmt leaves long comments and strings as they are. 100 is max_width in rustfmt.toml.
+      - name: Check line length
+        env:
+          LC_ALL: C.UTF-8 # count characters, not bytes
+        run: |
+          status=0
+          git grep -nE '.{101,}' -- '*.rs' || status=$?
+          # git grep exits 0 on a match, 1 on none and above 1 on an error: only 1 passes.
+          test "$status" -eq 1
       - run: cargo clippy --all-targets --locked -- -D warnings
       # Ignored tests stay skipped: they download and run the real model.
       - run: cargo test --locked

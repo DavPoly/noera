@@ -22,9 +22,9 @@ impl NewNodeType {
     ///
     /// # Errors
     ///
-    /// Returns [`ValidationError`] when the name does not match [`NAME_PATTERN`](crate::common::constants::NAME_PATTERN), or
-    /// the trimmed description is blank, longer than [`MAX_TYPE_DESCRIPTION_CHARS`] or
-    /// holds a NUL character.
+    /// Returns [`ValidationError`] when [`check_name`] rejects the name, or the trimmed
+    /// description is blank, longer than [`MAX_TYPE_DESCRIPTION_CHARS`] or holds a NUL
+    /// character.
     pub fn new(name: &str, description: &str) -> Result<Self, ValidationError> {
         check_name("name", name)?;
         let description: &str = description.trim();

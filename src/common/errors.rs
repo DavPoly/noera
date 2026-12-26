@@ -74,6 +74,9 @@ pub enum ValidationError {
         /// Largest allowed number of characters.
         max: usize,
     },
+    /// A connection whose two ends are one node.
+    #[error("a node cannot be connected to itself; give two different nodes")]
+    SelfConnection,
     /// A change that names no new value.
     #[error("nothing to change; give `title`, `body` or both")]
     NothingToChange,
@@ -113,6 +116,18 @@ pub enum Error {
     /// No node has the given id.
     #[error("no node has this id; use `search` or `list_nodes` to find the right one")]
     NodeNotFound,
+    /// No node has the id given for one end of a connection.
+    #[error("no node has the `{end}` id; use `search` or `list_nodes` to find the right one")]
+    MissingEnd {
+        /// Name of the input.
+        end: &'static str,
+    },
+    /// One end of a connection is deleted.
+    #[error("the `{end}` node is deleted; call `restore_node` first")]
+    DeletedEnd {
+        /// Name of the input.
+        end: &'static str,
+    },
     /// The node changed since the caller read it.
     #[error(
         "the node is at revision {current}, not the expected one; nothing was saved; read it \
@@ -134,6 +149,12 @@ pub enum Error {
     /// The node never had the requested revision, or it is not an earlier one.
     #[error("the node has no such revision (reverting needs an earlier one); use `get_history`")]
     RevisionNotFound,
+    /// The two nodes are already connected by this relation, in this direction.
+    #[error(
+        "the nodes are already connected this way; nothing was changed; to change the note, \
+         `disconnect` them first"
+    )]
+    AlreadyConnected,
     /// The database rejected a request or could not be reached.
     #[error(
         "database error ({}); check that Postgres is running and `noera setup` has been run",

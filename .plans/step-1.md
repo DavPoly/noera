@@ -173,6 +173,14 @@ then `feat/type-tools` (`define_type` and `list_types`).
 - `list_types {}` returns `types` (name, description), ordered by name.
 - An unknown type in `create_node` or `list_nodes` names `list_types`.
 
+Part 3b: named, directed connections between notes, in three pull requests, merged in
+order: `feat/connect-storage` (migration `0003`, `connect`, relation names),
+`feat/disconnect-storage` (`disconnect`, revival), then `feat/connect-tools`.
+
+- `connect {from, to, relation, note?}` and `disconnect {from, to, relation}`;
+  `list_types` also returns the relation names.
+- Reconnecting without a note revives the old row; with a note it adds a row.
+
 ## Decisions log
 
 - Commit author is the GitHub no-reply address.

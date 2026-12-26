@@ -42,7 +42,7 @@ impl EdgeService {
         let mut transaction: Transaction<Postgres> = self.pool.begin().await?;
         let found: Vec<(Uuid, bool)> = edge_gateway::lock_ends(&mut transaction, &key).await?;
         check_ends(&key, &found)?;
-        edge_gateway::ensure_relation(&mut transaction, &key.relation).await?;
+        edge_gateway::insert_relation(&mut transaction, &key.relation).await?;
         if note.is_none()
             && let Some(kept) = edge_gateway::revive_edge(&mut transaction, &key).await?
         {

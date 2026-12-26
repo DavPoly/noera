@@ -21,7 +21,7 @@ pub async fn lock_ends(
 }
 
 /// Adds a relation name unless it exists.
-pub async fn ensure_relation(connection: &mut PgConnection, name: &str) -> Result<(), sqlx::Error> {
+pub async fn insert_relation(connection: &mut PgConnection, name: &str) -> Result<(), sqlx::Error> {
     sqlx::query("INSERT INTO edge_types (name) VALUES ($1) ON CONFLICT (name) DO NOTHING")
         .bind(name)
         .execute(connection)

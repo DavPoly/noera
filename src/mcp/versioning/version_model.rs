@@ -38,12 +38,11 @@ pub struct ChangeStateInput {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RevertNodeInput {
-    /// Identifier of the node, a UUID.
-    pub id: String,
+    /// The node to change and the revision it is at.
+    #[serde(flatten)]
+    pub current: ChangeStateInput,
     /// Earlier revision whose title and body to bring back.
     pub revision: i32,
-    /// Revision the node is at now.
-    pub expected_revision: i32,
 }
 
 /// Input of `get_history`.

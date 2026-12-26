@@ -6,14 +6,22 @@ use serde::{Deserialize, Serialize};
 use crate::common::constants::NAME_PATTERN;
 use crate::graph::edges::edge_constants::MAX_NOTE_CHARS;
 
-/// Input of `connect`.
+/// The two ends of a connection, part of the input of `connect` and `disconnect`.
 #[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ConnectInput {
+pub struct EndsInput {
     /// Node the connection starts at, a UUID.
     pub from: String,
     /// Node the connection points to, a UUID.
     pub to: String,
+}
+
+/// Input of `connect`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectInput {
+    /// The nodes to connect or disconnect.
+    #[serde(flatten)]
+    pub ends: EndsInput,
     /// Name of the relationship, in lowercase snake case.
     #[schemars(regex(pattern = NAME_PATTERN.as_str()))]
     pub relation: String,
@@ -26,10 +34,9 @@ pub struct ConnectInput {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DisconnectInput {
-    /// Node the connection starts at, a UUID.
-    pub from: String,
-    /// Node the connection points to, a UUID.
-    pub to: String,
+    /// The nodes to connect or disconnect.
+    #[serde(flatten)]
+    pub ends: EndsInput,
     /// Name of the relationship.
     #[schemars(regex(pattern = NAME_PATTERN.as_str()))]
     pub relation: String,

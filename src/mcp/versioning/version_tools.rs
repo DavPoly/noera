@@ -102,7 +102,11 @@ impl ToolServer {
         Parameters(input): Parameters<RevertNodeInput>,
         cancellation: CancellationToken,
     ) -> Result<Json<SavedNodeOutput>, String> {
-        let target: Target = target("revert_node", &input.id, input.expected_revision)?;
+        let target: Target = target(
+            "revert_node",
+            &input.current.id,
+            input.current.expected_revision,
+        )?;
         let result: Result<Node, Error> = self
             .versions
             .revert(target, input.revision, || -> bool {

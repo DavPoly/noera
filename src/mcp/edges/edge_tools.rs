@@ -6,7 +6,9 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::edge_constants::{CONNECT_DESCRIPTION, DISCONNECT_DESCRIPTION};
-use super::edge_model::{ConnectInput, ConnectedOutput, ConnectionOutput, DisconnectInput};
+use super::edge_model::{
+    ConnectInput, ConnectedOutput, ConnectionOutput, DisconnectInput, EndsInput,
+};
 use crate::common::errors::{Error, ValidationError};
 use crate::graph::edges::edge_model::{ConnectionKey, Note};
 use crate::mcp::tool_server::{ToolServer, parse_uuid, report};
@@ -19,11 +21,11 @@ fn parse_end(tool: &'static str, end: &'static str, id: &str) -> Result<Uuid, St
 /// The checked ends and relation of a call, and how they are answered.
 fn parse_connection(
     tool: &'static str,
-    from: &str,
-    to: &str,
+    ends: &EndsInput,
     relation: String,
 ) -> Result<(ConnectionKey, ConnectionOutput), String> {
-    let (from, to): (Uuid, Uuid) = (parse_end(tool, "from", from)?, parse_end(tool, "to", to)?);
+    let from: Uuid = parse_end(tool, "from", &ends.from)?;
+    let to: Uuid = parse_end(tool, "to", &ends.to)?;
     let key: ConnectionKey = ConnectionKey::new(from, to, &relation)
         .map_err(|error: ValidationError| -> String { report(tool, &error.into()) })?;
     let output: ConnectionOutput = ConnectionOutput {
@@ -46,7 +48,7 @@ impl ToolServer {
         cancellation: CancellationToken,
     ) -> Result<Json<ConnectedOutput>, String> {
         let (key, connection): (ConnectionKey, ConnectionOutput) =
-            parse_connection("connect", &input.from, &input.to, input.relation)?;
+            parse_connection("connect", &input.ends, input.relation)?;
         let note: Option<Note> = input
             .note
             .map(|text: String| -> Result<Note, ValidationError> { Note::new(&text) })
@@ -71,7 +73,7 @@ impl ToolServer {
         cancellation: CancellationToken,
     ) -> Result<Json<ConnectionOutput>, String> {
         let (key, connection): (ConnectionKey, ConnectionOutput) =
-            parse_connection("disconnect", &input.from, &input.to, input.relation)?;
+            parse_connection("disconnect", &input.ends, input.relation)?;
         self.edges
             .disconnect(key, || -> bool { cancellation.is_cancelled() })
             .await

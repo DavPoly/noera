@@ -7,7 +7,6 @@ use sqlx::types::chrono::{DateTime, Utc};
 use crate::graph::node_constants::{MAX_BODY_CHARS, MAX_TITLE_CHARS};
 use crate::graph::node_model::{NodeList, NodeSummary};
 use crate::graph::versioning::version_model::{History, Version, VersionSummary};
-use crate::mcp::tool_model::SavedNodeOutput;
 
 /// Input of `update_node`.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -153,9 +152,15 @@ impl From<NodeList> for ListNodesOutput {
 /// One node of a list.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ListedNodeOutput {
-    /// What every answer about a node holds.
-    #[serde(flatten)]
-    pub summary: SavedNodeOutput,
+    /// Identifier of the node.
+    pub id: String,
+    /// Kind of node.
+    #[serde(rename = "type")]
+    pub node_type: String,
+    /// Name of the node.
+    pub title: String,
+    /// Version number.
+    pub revision: i32,
     /// When the node last changed (RFC 3339, UTC).
     pub updated_at: String,
     /// When the node was deleted, or null.
@@ -165,12 +170,10 @@ pub struct ListedNodeOutput {
 impl From<NodeSummary> for ListedNodeOutput {
     fn from(node: NodeSummary) -> Self {
         Self {
-            summary: SavedNodeOutput {
-                id: node.id.to_string(),
-                node_type: node.node_type,
-                title: node.title,
-                revision: node.revision,
-            },
+            id: node.id.to_string(),
+            node_type: node.node_type,
+            title: node.title,
+            revision: node.revision,
             updated_at: node.updated_at.to_rfc3339(),
             deleted_at: node
                 .deleted_at

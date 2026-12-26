@@ -3,6 +3,8 @@
 // A failed expectation is how a test fails.
 #![allow(clippy::unwrap_used)]
 
+use std::time::Duration;
+
 use noera::common::errors::Error;
 use noera::graph::edges::edge_model::{ConnectionKey, Note};
 use noera::graph::edges::edge_service::EdgeService;
@@ -11,6 +13,23 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 const RELATION: &str = "cites";
+const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(10);
+/// Sessions waiting for a lock once `disconnect` does.
+const DISCONNECT_BLOCKED: i64 = 1;
+/// Sessions waiting for a lock once `connect` also does, behind `disconnect`.
+const BOTH_BLOCKED: i64 = 2;
+
+/// Note and whether it is disconnected, of a stored connection.
+type StoredEdge = (Option<String>, bool);
+
+fn stored_edge(note: &str, is_disconnected: bool) -> StoredEdge {
+    (Some(note.to_owned()), is_disconnected)
+}
+
+/// The "old" connection left disconnected, and the "new" one in force.
+fn old_replaced_by_new() -> [StoredEdge; 2] {
+    [stored_edge("old", true), stored_edge("new", false)]
+}
 
 struct Fixture {
     pool: PgPool,
@@ -49,8 +68,20 @@ impl Fixture {
         self.service.disconnect(key, || -> bool { false }).await
     }
 
-    /// Note and whether it is disconnected, of every stored connection, oldest first.
-    async fn stored(&self) -> Vec<(Option<String>, bool)> {
+    /// Starts `disconnect` in its own task.
+    fn spawn_disconnect(&self) -> JoinHandle<Result<(), Error>> {
+        let (service, key): (EdgeService, ConnectionKey) = (self.service.clone(), self.key.clone());
+        tokio::spawn(async move { service.disconnect(key, || -> bool { false }).await })
+    }
+
+    /// Starts `connect` without a note in its own task.
+    fn spawn_connect(&self) -> JoinHandle<Result<Option<String>, Error>> {
+        let (service, key): (EdgeService, ConnectionKey) = (self.service.clone(), self.key.clone());
+        tokio::spawn(async move { service.connect(key, None, || -> bool { false }).await })
+    }
+
+    /// Every stored connection, oldest first.
+    async fn stored(&self) -> Vec<StoredEdge> {
         sqlx::query_as("SELECT note, deleted_at IS NOT NULL FROM edges ORDER BY created_at")
             .fetch_all(&self.pool)
             .await
@@ -152,7 +183,7 @@ async fn connecting_again_without_a_note_revives_the_old_one(pool: PgPool) {
     let note: Option<String> = fixture.connect(None).await.unwrap();
 
     assert_eq!(note.as_deref(), Some("why"));
-    assert_eq!(fixture.stored().await, [(Some("why".to_owned()), false)]);
+    assert_eq!(fixture.stored().await, [stored_edge("why", false)]);
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
@@ -163,11 +194,7 @@ async fn connecting_again_with_a_note_keeps_the_old_one_in_history(pool: PgPool)
 
     fixture.connect(Some("new")).await.unwrap();
 
-    let expected: [(Option<String>, bool); 2] = [
-        (Some("old".to_owned()), true),
-        (Some("new".to_owned()), false),
-    ];
-    assert_eq!(fixture.stored().await, expected);
+    assert_eq!(fixture.stored().await, old_replaced_by_new());
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
@@ -182,7 +209,7 @@ async fn cancelled_revival_leaves_the_connection_disconnected(pool: PgPool) {
         .await;
 
     assert!(matches!(cancelled, Err(Error::Cancelled)));
-    assert_eq!(fixture.stored().await, [(Some("why".to_owned()), true)]);
+    assert_eq!(fixture.stored().await, [stored_edge("why", true)]);
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
@@ -196,11 +223,7 @@ async fn reviving_brings_back_only_the_latest_disconnected_one(pool: PgPool) {
     let note: Option<String> = fixture.connect(None).await.unwrap();
 
     assert_eq!(note.as_deref(), Some("new"));
-    let expected: [(Option<String>, bool); 2] = [
-        (Some("old".to_owned()), true),
-        (Some("new".to_owned()), false),
-    ];
-    assert_eq!(fixture.stored().await, expected);
+    assert_eq!(fixture.stored().await, old_replaced_by_new());
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
@@ -266,6 +289,7 @@ async fn wait_for_blocked<T>(pool: &PgPool, sessions: i64, task: &JoinHandle<T>)
         .fetch_one(pool)
         .await
         .unwrap();
+        tokio::time::sleep(LOCK_POLL_INTERVAL).await;
     }
 }
 
@@ -279,16 +303,10 @@ async fn connect_racing_a_disconnect_keeps_the_note(pool: PgPool) {
         .execute(&mut *blocker)
         .await
         .unwrap();
-    let (service, key): (EdgeService, ConnectionKey) =
-        (fixture.service.clone(), fixture.key.clone());
-    let disconnecting: JoinHandle<Result<(), Error>> =
-        tokio::spawn(async move { service.disconnect(key, || -> bool { false }).await });
-    wait_for_blocked(&fixture.pool, 1, &disconnecting).await;
-    let (service, key): (EdgeService, ConnectionKey) =
-        (fixture.service.clone(), fixture.key.clone());
-    let connecting: JoinHandle<Result<Option<String>, Error>> =
-        tokio::spawn(async move { service.connect(key, None, || -> bool { false }).await });
-    wait_for_blocked(&fixture.pool, 2, &connecting).await;
+    let disconnecting: JoinHandle<Result<(), Error>> = fixture.spawn_disconnect();
+    wait_for_blocked(&fixture.pool, DISCONNECT_BLOCKED, &disconnecting).await;
+    let connecting: JoinHandle<Result<Option<String>, Error>> = fixture.spawn_connect();
+    wait_for_blocked(&fixture.pool, BOTH_BLOCKED, &connecting).await;
 
     blocker.rollback().await.unwrap();
 
@@ -307,11 +325,8 @@ async fn revival_follows_the_order_of_disconnections(pool: PgPool) {
         .execute(&mut *blocker)
         .await
         .unwrap();
-    let (service, key): (EdgeService, ConnectionKey) =
-        (fixture.service.clone(), fixture.key.clone());
-    let disconnecting: JoinHandle<Result<(), Error>> =
-        tokio::spawn(async move { service.disconnect(key, || -> bool { false }).await });
-    wait_for_blocked(&fixture.pool, 1, &disconnecting).await;
+    let disconnecting: JoinHandle<Result<(), Error>> = fixture.spawn_disconnect();
+    wait_for_blocked(&fixture.pool, DISCONNECT_BLOCKED, &disconnecting).await;
     sqlx::query("UPDATE edges SET deleted_at = clock_timestamp()")
         .execute(&mut *blocker)
         .await

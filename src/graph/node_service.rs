@@ -109,20 +109,19 @@ impl NodeService {
     }
 
     async fn check_type(&self, node_type: &str) -> Result<(), Error> {
-        let known: Vec<String> = type_gateway::list_types(&self.pool)
-            .await?
+        let known: Vec<NodeType> = type_gateway::list_types(&self.pool).await?;
+        if known
+            .iter()
+            .any(|known_type: &NodeType| -> bool { known_type.name == node_type })
+        {
+            return Ok(());
+        }
+        let names: Vec<String> = known
             .into_iter()
             .map(|known_type: NodeType| -> String { known_type.name })
             .collect();
-        if known
-            .iter()
-            .any(|name: &String| -> bool { name == node_type })
-        {
-            Ok(())
-        } else {
-            Err(Error::UnknownNodeType {
-                known: known.join(", "),
-            })
-        }
+        Err(Error::UnknownNodeType {
+            known: names.join(", "),
+        })
     }
 }

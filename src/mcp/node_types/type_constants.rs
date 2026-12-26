@@ -12,7 +12,7 @@ Example: {\"name\": \"recipe\", \"description\": \"Dishes the user cooks\"}";
 
 /// Description of `list_types`.
 pub const LIST_TYPES_DESCRIPTION: &str = "List every category (node type) a node can have, \
-ordered by name, and every relationship name used to connect nodes. Takes no input. Returns \
+ordered by name, and every relationship name ever used to connect nodes. Takes no input. Returns \
 `types`, each with `name` and `description`, and `relations`, the names for `connect`. \
 Changes nothing. Fails when the database is unreachable. Example: {}";
 

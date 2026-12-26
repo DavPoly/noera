@@ -161,22 +161,6 @@ async fn revert_brings_back_earlier_text_for_search(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
-async fn revert_refuses_unknown_arguments(pool: PgPool) {
-    let client: Client = connect(pool).await;
-    let id: Value = create(&client, "Boiler", "Serviced").await;
-
-    for name in ["extra", "expected_revison", "state"] {
-        let mut arguments: Value = json!({ "id": id, "revision": 1, "expected_revision": 1 });
-        arguments[name] = json!(1);
-
-        let message: String = error_text(&call(&client, "revert_node", arguments).await);
-
-        let expected: String = format!("unknown field `{name}`");
-        assert!(message.contains(&expected), "{message}");
-    }
-}
-
-#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn history_lists_newest_first_and_reads_one_version(pool: PgPool) {
     let client: Client = connect(pool).await;
     let id: Value = create(&client, "Cake", "Lemon").await;

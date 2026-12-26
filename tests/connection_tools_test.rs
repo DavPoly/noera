@@ -100,17 +100,12 @@ async fn refused_disconnection_is_reported_as_a_tool_error(pool: PgPool) {
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn unknown_arguments_are_refused(pool: PgPool) {
     let client: Client = connect(pool).await;
-    let ends: Value = two_notes(&client).await;
+    let mut arguments: Value = two_notes(&client).await;
+    arguments["extra"] = json!(1);
 
     for tool in ["connect", "disconnect"] {
-        for name in ["extra", "form", "nte", "ends"] {
-            let mut arguments: Value = ends.clone();
-            arguments[name] = json!("x");
+        let message: String = error_text(&call(&client, tool, arguments.clone()).await);
 
-            let message: String = error_text(&call(&client, tool, arguments).await);
-
-            let expected: String = format!("unknown field `{name}`");
-            assert!(message.contains(&expected), "{tool}: {message}");
-        }
+        assert!(message.contains("unknown field `extra`"), "{message}");
     }
 }

@@ -66,17 +66,11 @@ pub struct GetNodeInput {
 /// Output of `get_node`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct NodeOutput {
-    /// Identifier of the node.
-    pub id: String,
-    /// Kind of node.
-    #[serde(rename = "type")]
-    pub node_type: String,
-    /// Name of the node.
-    pub title: String,
+    /// What every answer about a node holds.
+    #[serde(flatten)]
+    pub summary: SavedNodeOutput,
     /// Full text.
     pub body: String,
-    /// Version number.
-    pub revision: i32,
     /// When the node was saved (RFC 3339, UTC).
     pub created_at: String,
     /// When the node last changed (RFC 3339, UTC).
@@ -86,18 +80,15 @@ pub struct NodeOutput {
 }
 
 impl From<Node> for NodeOutput {
-    fn from(node: Node) -> Self {
+    fn from(mut node: Node) -> Self {
         Self {
-            id: node.id.to_string(),
-            node_type: node.node_type,
-            title: node.title,
-            body: node.body,
-            revision: node.revision,
+            body: std::mem::take(&mut node.body),
             created_at: node.created_at.to_rfc3339(),
             updated_at: node.updated_at.to_rfc3339(),
             deleted_at: node
                 .deleted_at
                 .map(|time: DateTime<Utc>| -> String { time.to_rfc3339() }),
+            summary: node.into(),
         }
     }
 }

@@ -26,7 +26,8 @@ Every call saves a new node, even when an identical one exists, so do not retry 
 succeeded. The body limit is temporary, until long notes can be split into passages: save longer \
 text as several notes. Saving can take about ten seconds. \
 Fails without saving anything when a limit is broken, the text has too many tokens for the \
-model (possible with unusual symbols), the type is unknown, the embedding model fails or the database is unreachable. \
+model (possible with unusual symbols), the type is unknown, the embedding model \
+fails or the database is unreachable. \
 Example: {\"title\": \"Boiler service\", \"body\": \"The boiler was serviced in March.\"}";
 
 /// Description of `get_node`.

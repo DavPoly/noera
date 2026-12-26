@@ -8,8 +8,10 @@ mod support;
 use std::sync::Arc;
 
 use noera::common::errors::{EmbeddingError, Error, describe_database_error};
-use noera::graph::node_model::{NewNode, Node};
+use noera::graph::node_model::{ListRequest, NewNode, Node, NodeList};
 use noera::graph::node_service::NodeService;
+use noera::graph::node_types::type_model::NewNodeType;
+use noera::graph::node_types::type_service::TypeService;
 use noera::retrieval::embedding::embedder::Embedder;
 use noera::retrieval::search::search_model::{SearchHit, SearchRequest};
 use noera::retrieval::search::search_service::SearchService;
@@ -111,6 +113,26 @@ async fn unknown_id_is_not_found(pool: PgPool) {
         .await;
 
     assert!(matches!(result, Err(Error::NodeNotFound)));
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn node_is_saved_and_listed_under_a_defined_type(pool: PgPool) {
+    let recipe: NewNodeType = NewNodeType::new("recipe", "Dishes").unwrap();
+    TypeService::new(pool.clone())
+        .define(recipe, || -> bool { false })
+        .await
+        .unwrap();
+    let nodes: NodeService = NodeService::new(pool, Arc::new(WordEmbedder));
+    let cake: NewNode =
+        NewNode::new("recipe".to_owned(), "Cake".to_owned(), "Lemon".to_owned()).unwrap();
+
+    let saved: Node = nodes.create(cake, || -> bool { false }).await.unwrap();
+    let request: ListRequest = ListRequest::new(Some("recipe".to_owned()), false).unwrap();
+    let listed: NodeList = nodes.list(request).await.unwrap();
+
+    assert_eq!(listed.total, 1);
+    assert_eq!(listed.nodes[0].id, saved.id);
+    assert_eq!(listed.nodes[0].node_type, "recipe");
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]

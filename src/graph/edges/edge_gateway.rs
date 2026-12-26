@@ -6,8 +6,7 @@ use uuid::Uuid;
 use super::edge_model::{ConnectionKey, Note};
 
 /// Locks both ends against changes until the transaction ends, in id order so that two
-/// calls cannot block each other. Returns each node
-/// found and whether it is deleted.
+/// calls cannot block each other. Returns each node found and whether it is deleted.
 pub async fn lock_ends(
     connection: &mut PgConnection,
     key: &ConnectionKey,
@@ -86,7 +85,7 @@ pub async fn delete_edge(
     key: &ConnectionKey,
 ) -> Result<bool, sqlx::Error> {
     let deleted: u64 = sqlx::query(
-        "UPDATE edges SET deleted_at = now() \
+        "UPDATE edges SET deleted_at = clock_timestamp() \
          WHERE source_id = $1 AND target_id = $2 AND relation = $3 AND deleted_at IS NULL",
     )
     .bind(key.source_id)

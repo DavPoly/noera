@@ -29,6 +29,18 @@ async fn id(pool: &PgPool, title: &str) -> Uuid {
         .unwrap()
 }
 
+/// Gives the notes ids that ascend in the order of the titles, before they are linked.
+async fn number(pool: &PgPool, titles: &[&str]) {
+    for (number, title) in (1_u128..).zip(titles) {
+        sqlx::query("UPDATE nodes SET id = $1 WHERE title = $2")
+            .bind(Uuid::from_u128(number))
+            .bind(title)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+}
+
 async fn link(pool: &PgPool, from: &str, to: &str, relation: &str) {
     sqlx::query("INSERT INTO edge_types (name) VALUES ($1) ON CONFLICT DO NOTHING")
         .bind(relation)
@@ -150,14 +162,53 @@ async fn disconnected_connection_is_not_followed(pool: PgPool) {
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn connection_given_is_the_stored_one_from_a_nearer_node(pool: PgPool) {
-    chain(&pool).await;
+    notes(&pool, &["start", "left", "right", "far", "farthest"]).await;
+    // Among the connections of a node, the one from the lowest id is picked, so every
+    // node that is not nearer gets a lower id than the nearer one.
+    number(&pool, &["farthest", "left", "right", "far", "start"]).await;
+    for (from, to) in [
+        ("left", "start"),
+        ("start", "right"),
+        ("left", "right"),
+        ("right", "far"),
+        ("farthest", "far"),
+    ] {
+        link(&pool, from, to, "cites").await;
+    }
 
-    let found: Neighborhood = walk(&pool, "B", 2, None).await.unwrap();
+    let found: Neighborhood = walk(&pool, "start", MAX_DEPTH, None).await.unwrap();
 
-    let last: &Neighbor = found.neighbors.last().unwrap();
-    let ends: (Uuid, Uuid) = (id(&pool, "C").await, id(&pool, "D").await);
-    assert_eq!((last.source_id, last.target_id), ends);
-    assert_eq!(last.relation, "cites");
+    let given: Vec<(String, Uuid, Uuid)> = found
+        .neighbors
+        .into_iter()
+        .map(|neighbor: Neighbor| -> (String, Uuid, Uuid) {
+            (neighbor.title, neighbor.source_id, neighbor.target_id)
+        })
+        .collect();
+    let mut expected: Vec<(String, Uuid, Uuid)> = Vec::new();
+    for (title, from, to) in [
+        ("left", "left", "start"),
+        ("right", "start", "right"),
+        ("far", "right", "far"),
+        ("farthest", "farthest", "far"),
+    ] {
+        let ends: (Uuid, Uuid) = (id(&pool, from).await, id(&pool, to).await);
+        expected.push((title.to_owned(), ends.0, ends.1));
+    }
+    assert_eq!(given, expected);
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn two_relations_between_a_pair_give_one_result(pool: PgPool) {
+    notes(&pool, &["A", "B"]).await;
+    link(&pool, "A", "B", "part_of").await;
+    link(&pool, "A", "B", "cites").await;
+
+    let found: Neighborhood = walk(&pool, "A", 1, None).await.unwrap();
+
+    assert_eq!(found.total, 1);
+    assert_eq!(found.neighbors.len(), 1);
+    assert_eq!(found.neighbors[0].relation, "cites");
 }
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]

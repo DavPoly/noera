@@ -19,12 +19,12 @@ pub struct DefineTypeInput {
     pub description: String,
 }
 
-/// Input of `list_types`, which takes none.
+/// Input of `list_types_and_relations`, which takes none.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 // Some clients refuse an object schema without `properties`.
 #[schemars(extend("properties" = {}))]
-pub struct ListTypesInput {}
+pub struct ListTypesAndRelationsInput {}
 
 /// One node type.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -44,9 +44,11 @@ impl From<NodeType> for TypeOutput {
     }
 }
 
-/// Output of `list_types`.
+/// Output of `list_types_and_relations`.
 #[derive(Debug, Serialize, JsonSchema)]
-pub struct ListTypesOutput {
+pub struct ListTypesAndRelationsOutput {
     /// Every type, ordered by name.
     pub types: Vec<TypeOutput>,
+    /// Every relationship name ever used to connect nodes, in alphabetical order.
+    pub relations: Vec<String>,
 }

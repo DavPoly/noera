@@ -4,8 +4,10 @@ use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::{tool, tool_router};
 use tokio_util::sync::CancellationToken;
 
-use super::type_constants::{DEFINE_TYPE_DESCRIPTION, LIST_TYPES_DESCRIPTION};
-use super::type_model::{DefineTypeInput, ListTypesInput, ListTypesOutput, TypeOutput};
+use super::type_constants::{DEFINE_TYPE_DESCRIPTION, LIST_TYPES_AND_RELATIONS_DESCRIPTION};
+use super::type_model::{
+    DefineTypeInput, ListTypesAndRelationsInput, ListTypesAndRelationsOutput, TypeOutput,
+};
 use crate::common::errors::{Error, ValidationError};
 use crate::graph::node_types::type_model::{NewNodeType, NodeType};
 use crate::mcp::tool_server::{ToolServer, report};
@@ -33,20 +35,26 @@ impl ToolServer {
     }
 
     #[tool(
-        description = LIST_TYPES_DESCRIPTION,
+        description = LIST_TYPES_AND_RELATIONS_DESCRIPTION,
         annotations(read_only_hint = true, open_world_hint = false)
     )]
-    async fn list_types(
+    async fn list_types_and_relations(
         &self,
-        Parameters(ListTypesInput {}): Parameters<ListTypesInput>,
-    ) -> Result<Json<ListTypesOutput>, String> {
+        Parameters(ListTypesAndRelationsInput {}): Parameters<ListTypesAndRelationsInput>,
+    ) -> Result<Json<ListTypesAndRelationsOutput>, String> {
         let types: Vec<NodeType> = self
             .types
             .list()
             .await
-            .map_err(|error: Error| -> String { report("list_types", &error) })?;
-        Ok(Json(ListTypesOutput {
+            .map_err(|error: Error| -> String { report("list_types_and_relations", &error) })?;
+        let relations: Vec<String> = self
+            .edges
+            .relations()
+            .await
+            .map_err(|error: Error| -> String { report("list_types_and_relations", &error) })?;
+        Ok(Json(ListTypesAndRelationsOutput {
             types: types.into_iter().map(Into::into).collect(),
+            relations,
         }))
     }
 }

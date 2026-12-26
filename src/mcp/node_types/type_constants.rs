@@ -3,17 +3,18 @@
 /// Description of `define_type`.
 pub const DEFINE_TYPE_DESCRIPTION: &str = "Add a category (node type), so that notes can be \
 saved under it with `create_node`. Use it only when the user wants a new category, and check \
-`list_types` first for one that fits. Input: `name` (1 to 50 characters: a-z, 0-9 and \
-underscore, starting with a letter) and `description` (what belongs in it; 1 to 500 \
+`list_types_and_relations` first for one that fits. Input: `name` (1 to 50 characters: a-z, 0-9 \
+and underscore, starting with a letter) and `description` (what belongs in it; 1 to 500 \
 characters after trimming, not blank). Returns `name` and `description`. A type cannot be \
 changed or removed. Fails without changing anything when the name is already defined, a \
 rule is broken or the database is unreachable. \
 Example: {\"name\": \"recipe\", \"description\": \"Dishes the user cooks\"}";
 
-/// Description of `list_types`.
-pub const LIST_TYPES_DESCRIPTION: &str = "List every category (node type) a node can have, \
-ordered by name. Takes no input. Returns `types`, each with `name` and `description`. \
-Changes nothing. Fails when the database is unreachable. Example: {}";
+/// Description of `list_types_and_relations`.
+pub const LIST_TYPES_AND_RELATIONS_DESCRIPTION: &str = "List every category (node type) a node \
+can have, ordered by name, and every relationship name ever used to connect nodes. Takes no \
+input. Returns `types`, each with `name` and `description`, and `relations`, the names for \
+`connect`. Changes nothing. Fails when the database is unreachable. Example: {}";
 
 #[cfg(test)]
 mod tests {

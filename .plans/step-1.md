@@ -170,15 +170,17 @@ then `feat/type-tools` (`define_type` and `list_types`).
   lowercase snake_case starting with a letter, 1 to 50 characters;
   `description` is 1 to 500 characters after trimming. An existing name is
   refused.
-- `list_types {}` returns `types` (name, description), ordered by name.
-- An unknown type in `create_node` or `list_nodes` names `list_types`.
+- `list_types_and_relations {}` returns `types` (name, description),
+  ordered by name.
+- An unknown type in `create_node` or `list_nodes` names
+  `list_types_and_relations`.
 
 Part 3b: named, directed connections between notes, in three pull requests, merged in
 order: `feat/connect-storage` (migration `0003`, `connect`, relation names),
 `feat/disconnect-storage` (`disconnect`, revival), then `feat/connect-tools`.
 
 - `connect {from, to, relation, note?}` and `disconnect {from, to, relation}`;
-  `list_types` also returns the relation names.
+  `list_types_and_relations` also returns the relation names.
 - Reconnecting without a note revives the old row; with a note it adds a row.
 
 ## Decisions log

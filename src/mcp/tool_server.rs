@@ -17,6 +17,7 @@ use super::tool_model::{
     CreateNodeInput, GetNodeInput, NodeOutput, SavedNodeOutput, SearchInput, SearchOutput,
 };
 use crate::common::errors::{EmbeddingError, Error, ValidationError};
+use crate::graph::edges::edge_service::EdgeService;
 use crate::graph::node_model::{NewNode, Node};
 use crate::graph::node_service::NodeService;
 use crate::graph::node_types::type_service::TypeService;
@@ -31,6 +32,7 @@ pub struct ToolServer {
     pub(super) nodes: NodeService,
     pub(super) versions: VersionService,
     pub(super) types: TypeService,
+    pub(super) edges: EdgeService,
     search: SearchService,
 }
 
@@ -43,6 +45,7 @@ impl ToolServer {
             nodes: NodeService::new(pool.clone(), Arc::clone(&embedder)),
             versions: VersionService::new(pool.clone(), Arc::clone(&embedder)),
             types: TypeService::new(pool.clone()),
+            edges: EdgeService::new(pool.clone()),
             search: SearchService::new(pool, embedder),
         }
     }
@@ -108,7 +111,12 @@ impl ToolServer {
 
 /// The id of a node. Text that is not a UUID cannot belong to any node.
 pub(super) fn parse_id(tool: &'static str, id: &str) -> Result<Uuid, String> {
-    Uuid::parse_str(id).map_err(|_: uuid::Error| -> String { report(tool, &Error::NodeNotFound) })
+    parse_uuid(tool, id, &Error::NodeNotFound)
+}
+
+/// Reads a UUID, answering text that is not one with `error`.
+pub(super) fn parse_uuid(tool: &'static str, id: &str, error: &Error) -> Result<Uuid, String> {
+    Uuid::parse_str(id).map_err(|_: uuid::Error| -> String { report(tool, error) })
 }
 
 /// Logs failures of the server itself and returns the message for the client.
@@ -125,7 +133,10 @@ pub(super) fn report(tool: &'static str, error: &Error) -> String {
 }
 
 #[tool_handler(
-    router = (Self::tool_router() + Self::version_router() + Self::type_router())
+    router = (Self::tool_router()
+        + Self::version_router()
+        + Self::type_router()
+        + Self::edge_router())
 )]
 impl ServerHandler for ToolServer {
     fn get_info(&self) -> ServerConfig {

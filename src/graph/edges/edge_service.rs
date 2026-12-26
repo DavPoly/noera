@@ -44,10 +44,10 @@ impl EdgeService {
         check_ends(&key, &found)?;
         edge_gateway::insert_relation(&mut transaction, &key.relation).await?;
         if note.is_none()
-            && let Some(kept) = edge_gateway::revive_edge(&mut transaction, &key).await?
+            && let Some(revived) = edge_gateway::revive_edge(&mut transaction, &key).await?
         {
             finish(transaction, is_cancelled).await?;
-            return Ok(kept);
+            return Ok(revived.note);
         }
         if !edge_gateway::insert_edge(&mut transaction, &key, note.as_ref()).await? {
             return Err(Error::AlreadyConnected);

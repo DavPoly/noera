@@ -1,15 +1,18 @@
-//! The tools that connect and disconnect nodes.
+//! The tools that connect, disconnect and walk nodes.
 
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::{tool, tool_router};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::edge_constants::{CONNECT_DESCRIPTION, DISCONNECT_DESCRIPTION};
-use super::edge_model::{ConnectInput, ConnectedOutput, ConnectionOutput, DisconnectInput};
+use super::edge_constants::{CONNECT_DESCRIPTION, DISCONNECT_DESCRIPTION, NEIGHBORS_DESCRIPTION};
+use super::edge_model::{
+    ConnectInput, ConnectedOutput, ConnectionOutput, DisconnectInput, NeighborsInput,
+    NeighborsOutput,
+};
 use crate::common::errors::{Error, ValidationError};
-use crate::graph::edges::edge_model::{ConnectionKey, Note};
-use crate::mcp::tool_server::{ToolServer, parse_uuid, report};
+use crate::graph::edges::edge_model::{ConnectionKey, NeighborRequest, Neighborhood, Note};
+use crate::mcp::tool_server::{ToolServer, parse_id, parse_uuid, report};
 
 /// The id of one end. Text that is not a UUID cannot belong to any node.
 fn parse_end(tool: &'static str, end: &'static str, id: &str) -> Result<Uuid, String> {
@@ -81,5 +84,24 @@ impl ToolServer {
             .map_err(|error: Error| -> String { report("disconnect", &error) })?;
         tracing::info!(from = %connection.from, to = %connection.to, "nodes disconnected");
         Ok(Json(connection))
+    }
+
+    #[tool(
+        description = NEIGHBORS_DESCRIPTION,
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn neighbors(
+        &self,
+        Parameters(input): Parameters<NeighborsInput>,
+    ) -> Result<Json<NeighborsOutput>, String> {
+        let id: Uuid = parse_id("neighbors", &input.id)?;
+        let request: NeighborRequest = NeighborRequest::new(id, input.depth, input.relation)
+            .map_err(|error: ValidationError| -> String { report("neighbors", &error.into()) })?;
+        let found: Neighborhood = self
+            .edges
+            .neighbors(request)
+            .await
+            .map_err(|error: Error| -> String { report("neighbors", &error) })?;
+        Ok(Json(found.into()))
     }
 }

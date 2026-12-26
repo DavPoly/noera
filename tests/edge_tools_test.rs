@@ -109,3 +109,39 @@ async fn unknown_arguments_are_refused(pool: PgPool) {
         assert!(message.contains("unknown field `extra`"), "{message}");
     }
 }
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn neighbors_returns_each_node_with_the_connection_to_it(pool: PgPool) {
+    let client: Client = connect(pool).await;
+    let ends: Value = two_notes(&client).await;
+    let connection: Value = output(call(&client, "connect", ends.clone()).await);
+
+    let arguments: Value = json!({ "id": ends["to"] });
+    let found: Value = output(call(&client, "neighbors", arguments).await);
+
+    let neighbor: Value = json!({
+        "id": ends["from"], "type": "note", "title": "A", "distance": 1,
+        "connection": connection,
+    });
+    assert_eq!(found, json!({ "neighbors": [neighbor], "total": 1 }));
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn bad_neighbors_input_is_reported_as_a_tool_error(pool: PgPool) {
+    let client: Client = connect(pool).await;
+    let ends: Value = two_notes(&client).await;
+
+    for (field, value, expected) in [
+        ("id", json!("not-an-id"), "no node has this id"),
+        ("depth", json!(4), "depth must be between 1 and 3"),
+        ("relation", json!("Depends on"), "relation must"),
+        ("extra", json!(1), "unknown field `extra`"),
+    ] {
+        let mut arguments: Value = json!({ "id": ends["from"] });
+        arguments[field] = value;
+
+        let message: String = error_text(&call(&client, "neighbors", arguments).await);
+
+        assert!(message.contains(expected), "{message}");
+    }
+}

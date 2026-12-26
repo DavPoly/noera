@@ -23,11 +23,19 @@ rule of `connect`, the nodes are not connected this way or the database is unrea
 Example: {\"from\": \"3f2b8c1e-5d4a-4b7e-9c1f-0a2b3c4d5e6f\", \
 \"to\": \"9a1c7d2b-0e3f-4a5b-8c6d-1f2e3a4b5c6d\", \"relation\": \"depends_on\"}";
 
+/// Description of `neighbors`.
+pub const NEIGHBORS_DESCRIPTION: &str = "List the notes connected to a note, following \
+connections in both directions up to `depth` steps (1 to 3, default 1), optionally only those \
+of one `relation`. Returns at most 100 `neighbors` and the `total`; each has the `connection` \
+that reached it. Deleted notes are skipped.";
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::common::constants::MAX_NAME_CHARS;
-    use crate::graph::edges::edge_constants::MAX_NOTE_CHARS;
+    use crate::graph::edges::edge_constants::{
+        DEFAULT_DEPTH, MAX_DEPTH, MAX_NEIGHBORS, MAX_NOTE_CHARS,
+    };
 
     #[test]
     fn description_states_the_limits_in_force() {
@@ -36,6 +44,16 @@ mod tests {
             format!("1 to {MAX_NOTE_CHARS} characters"),
         ] {
             assert!(CONNECT_DESCRIPTION.contains(&claim), "missing: {claim}");
+        }
+    }
+
+    #[test]
+    fn neighbors_description_states_the_limits_in_force() {
+        for claim in [
+            format!("1 to {MAX_DEPTH}, default {DEFAULT_DEPTH}"),
+            format!("at most {MAX_NEIGHBORS}"),
+        ] {
+            assert!(NEIGHBORS_DESCRIPTION.contains(&claim), "missing: {claim}");
         }
     }
 }

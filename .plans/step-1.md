@@ -192,6 +192,7 @@ migration.
 - Returns `neighbors` (id, type, title, distance, connection: from, to, relation, note),
   each node once at its shortest distance, nearest first, then by title and id, at most
   100, and `total`, the count of all matches.
+- Known limit: each call reads the whole edge table.
 
 ## Decisions log
 

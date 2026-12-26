@@ -6,8 +6,7 @@ use uuid::Uuid;
 use super::edge_model::{ConnectionKey, Note};
 
 /// Locks both ends against changes until the transaction ends, in id order so that two
-/// calls cannot block each other. Returns each node
-/// found and whether it is deleted.
+/// calls cannot block each other. Returns each node found and whether it is deleted.
 pub async fn lock_ends(
     connection: &mut PgConnection,
     key: &ConnectionKey,

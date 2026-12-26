@@ -10,6 +10,14 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use support::mcp_client::{Client, call, connect, error_text, output};
 
+/// The entry under `key` in the input schema of the tool called `name`.
+fn schema_entry<'tools>(tools: &'tools [Tool], name: &str, key: &str) -> Option<&'tools Value> {
+    tools
+        .iter()
+        .find(|tool: &&Tool| -> bool { tool.name == name })
+        .and_then(|tool: &Tool| -> Option<&Value> { tool.input_schema.get(key) })
+}
+
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
 async fn note_is_saved_and_listed_under_a_new_type(pool: PgPool) {
     let client: Client = connect(pool).await;
@@ -63,10 +71,7 @@ async fn published_schema_holds_the_type_name_pattern(pool: PgPool) {
 
     let tools: Vec<Tool> = client.list_all_tools().await.unwrap();
 
-    let pattern: Option<&Value> = tools
-        .iter()
-        .find(|tool: &&Tool| -> bool { tool.name == "define_type" })
-        .and_then(|tool: &Tool| -> Option<&Value> { tool.input_schema.get("properties") })
+    let pattern: Option<&Value> = schema_entry(&tools, "define_type", "properties")
         .map(|properties: &Value| -> &Value { &properties["name"]["pattern"] });
     assert_eq!(pattern, Some(&json!("^[a-z][a-z0-9_]{0,49}$")));
 }
@@ -95,12 +100,7 @@ async fn published_input_schemas_refuse_additional_properties(pool: PgPool) {
     let tools: Vec<Tool> = client.list_all_tools().await.unwrap();
 
     for name in ["define_type", "list_types"] {
-        let additional: Option<&Value> = tools
-            .iter()
-            .find(|tool: &&Tool| -> bool { tool.name == name })
-            .and_then(|tool: &Tool| -> Option<&Value> {
-                tool.input_schema.get("additionalProperties")
-            });
+        let additional: Option<&Value> = schema_entry(&tools, name, "additionalProperties");
         assert_eq!(additional, Some(&json!(false)), "{name}");
     }
 }

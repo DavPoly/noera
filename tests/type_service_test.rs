@@ -16,23 +16,33 @@ use sqlx::PgPool;
 use support::WordEmbedder;
 
 #[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
-async fn types_are_listed_by_name_and_never_overwritten(pool: PgPool) {
+async fn types_are_listed_by_name(pool: PgPool) {
     let service: TypeService = TypeService::new(pool);
     let recipe: NewNodeType = NewNodeType::new("recipe", "Dishes").unwrap();
     let book: NewNodeType = NewNodeType::new("book", "Books read").unwrap();
     service.define(recipe, || -> bool { false }).await.unwrap();
     service.define(book, || -> bool { false }).await.unwrap();
 
-    let other: NewNodeType = NewNodeType::new("recipe", "Other").unwrap();
-    let repeated: Result<NodeType, Error> = service.define(other, || -> bool { false }).await;
-
-    assert!(matches!(repeated, Err(Error::NodeTypeExists)));
     let types: Vec<NodeType> = service.list().await.unwrap();
+
     let names: Vec<&str> = types
         .iter()
         .map(|node_type: &NodeType| -> &str { &node_type.name })
         .collect();
     assert_eq!(names, ["book", "note", "recipe"]);
+}
+
+#[sqlx::test(migrator = "noera::common::database::MIGRATOR")]
+async fn existing_type_is_never_overwritten(pool: PgPool) {
+    let service: TypeService = TypeService::new(pool);
+    let recipe: NewNodeType = NewNodeType::new("recipe", "Dishes").unwrap();
+    service.define(recipe, || -> bool { false }).await.unwrap();
+
+    let other: NewNodeType = NewNodeType::new("recipe", "Other").unwrap();
+    let repeated: Result<NodeType, Error> = service.define(other, || -> bool { false }).await;
+
+    assert!(matches!(repeated, Err(Error::NodeTypeExists)));
+    let types: Vec<NodeType> = service.list().await.unwrap();
     let description: Option<&str> = types
         .iter()
         .find(|node_type: &&NodeType| -> bool { node_type.name == "recipe" })

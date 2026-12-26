@@ -119,6 +119,12 @@ async fn every_tool_publishes_a_description_and_schemas(pool: PgPool) {
             "{}",
             tool.name
         );
+        assert_eq!(
+            tool.input_schema.get("additionalProperties"),
+            Some(&Value::Bool(false)),
+            "{}",
+            tool.name
+        );
     }
 }
 
